@@ -12,8 +12,10 @@ using ViberAttendance.Core.Sheets;
 
 namespace ViberAttendance.App.Services;
 
-public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClient
+public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClient, IDisposable
 {
+    public void Dispose() => _service?.Dispose();
+
     private static readonly Regex SpreadsheetIdPattern = new(
         @"/spreadsheets/d/([A-Za-z0-9_-]+)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -46,14 +48,24 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
             .ToArray() ?? [];
     }
 
-    public async Task WriteAsync(
+    public Task WriteAsync(
         string spreadsheetUrl,
         string sheetName,
         IReadOnlyList<SheetCell> cells,
         IReadOnlyList<SheetColor> colors,
+        CancellationToken cancellationToken = default) =>
+        WriteLayoutAsync(spreadsheetUrl, sheetName, cells, colors, [], [], cancellationToken);
+
+    public async Task WriteLayoutAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        IReadOnlyList<SheetCell> cells,
+        IReadOnlyList<SheetColor> colors,
+        IReadOnlyList<SheetNote> notes,
+        IReadOnlyList<SheetInsert> inserts,
         CancellationToken cancellationToken = default)
     {
-        if (cells.Count == 0 && colors.Count == 0)
+        if (cells.Count == 0 && colors.Count == 0 && notes.Count == 0 && inserts.Count == 0)
         {
             return;
         }
@@ -61,6 +73,44 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
         var service = CreateService();
         var spreadsheetId = ParseSpreadsheetId(spreadsheetUrl);
         var title = await ResolveTitleAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
+        int? sheetId = null;
+        if (inserts.Count > 0 || notes.Count > 0 || colors.Count > 0)
+        {
+            var metadata = await service.Spreadsheets.Get(spreadsheetId).ExecuteAsync(cancellationToken).ConfigureAwait(false);
+            sheetId = metadata.Sheets
+                .First(sheet => sheet.Properties.Title.Equals(title, StringComparison.Ordinal))
+                .Properties.SheetId;
+        }
+
+        if (inserts.Count > 0)
+        {
+            var requests = inserts
+                .Where(item => item.Count > 0 && item.BeforeRow > 0)
+                .OrderByDescending(item => item.BeforeRow)
+                .Select(item => new Request
+                {
+                    InsertDimension = new InsertDimensionRequest
+                    {
+                        Range = new DimensionRange
+                        {
+                            SheetId = sheetId,
+                            Dimension = "ROWS",
+                            StartIndex = item.BeforeRow - 1,
+                            EndIndex = item.BeforeRow - 1 + item.Count
+                        },
+                        InheritFromBefore = item.BeforeRow > 1
+                    }
+                })
+                .ToList();
+            if (requests.Count > 0)
+            {
+                await service.Spreadsheets
+                    .BatchUpdate(new BatchUpdateSpreadsheetRequest { Requests = requests }, spreadsheetId)
+                    .ExecuteAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
         if (cells.Count > 0)
         {
             var body = new BatchUpdateValuesRequest
@@ -78,42 +128,106 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
                 .ConfigureAwait(false);
         }
 
-        if (colors.Count == 0)
+        var formatRequests = new List<Request>();
+        foreach (var note in notes)
         {
-            return;
+            formatRequests.Add(new Request
+            {
+                UpdateCells = new UpdateCellsRequest
+                {
+                    Range = new GridRange
+                    {
+                        SheetId = sheetId,
+                        StartRowIndex = note.Row - 1,
+                        EndRowIndex = note.Row,
+                        StartColumnIndex = note.Column,
+                        EndColumnIndex = note.Column + 1
+                    },
+                    Rows = [new RowData { Values = [new CellData { Note = note.Text }] }],
+                    Fields = "note"
+                }
+            });
         }
 
-        var metadata = await service.Spreadsheets.Get(spreadsheetId).ExecuteAsync(cancellationToken).ConfigureAwait(false);
-        var sheetId = metadata.Sheets
-            .First(sheet => sheet.Properties.Title.Equals(title, StringComparison.Ordinal))
-            .Properties.SheetId;
-        var requests = colors.Select(color => new Request
+        foreach (var color in colors)
         {
-            RepeatCell = new RepeatCellRequest
+            formatRequests.Add(new Request
             {
-                Range = new GridRange
+                RepeatCell = new RepeatCellRequest
                 {
-                    SheetId = sheetId,
-                    StartRowIndex = color.Row - 1,
-                    EndRowIndex = color.Row,
-                    StartColumnIndex = color.Column,
-                    EndColumnIndex = color.Column + 1
-                },
-                Cell = new CellData
-                {
-                    UserEnteredFormat = new CellFormat
+                    Range = new GridRange
                     {
-                        BackgroundColor = ParseColor(color.Hex),
-                        NumberFormat = new NumberFormat { Type = "TEXT" }
-                    }
-                },
-                Fields = "userEnteredFormat.backgroundColor,userEnteredFormat.numberFormat"
+                        SheetId = sheetId,
+                        StartRowIndex = color.Row - 1,
+                        EndRowIndex = color.Row,
+                        StartColumnIndex = color.Column,
+                        EndColumnIndex = color.Column + 1
+                    },
+                    Cell = new CellData
+                    {
+                        UserEnteredFormat = new CellFormat
+                        {
+                            BackgroundColor = ParseColor(color.Hex),
+                            NumberFormat = new NumberFormat { Type = "TEXT" }
+                        }
+                    },
+                    Fields = "userEnteredFormat.backgroundColor,userEnteredFormat.numberFormat"
+                }
+            });
+        }
+
+        if (formatRequests.Count > 0)
+        {
+            await service.Spreadsheets
+                .BatchUpdate(new BatchUpdateSpreadsheetRequest { Requests = formatRequests }, spreadsheetId)
+                .ExecuteAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    public async Task<IReadOnlyDictionary<int, string>> ReadNotesAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        int column,
+        int startRow,
+        int endRow,
+        CancellationToken cancellationToken = default)
+    {
+        if (endRow < startRow)
+        {
+            return new Dictionary<int, string>();
+        }
+
+        var service = CreateService();
+        var spreadsheetId = ParseSpreadsheetId(spreadsheetUrl);
+        var title = await ResolveTitleAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
+        var letter = SheetColumns.Letter(column);
+        var request = service.Spreadsheets.Get(spreadsheetId);
+        request.Ranges = $"{Quote(title)}!{letter}{startRow}:{letter}{endRow}";
+        request.IncludeGridData = true;
+        request.Fields = "sheets(properties(title),data(rowData(values(note))))";
+        var metadata = await request.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+        var notes = new Dictionary<int, string>();
+        var sheet = metadata.Sheets?.FirstOrDefault(item =>
+            item.Properties?.Title != null &&
+            item.Properties.Title.Equals(title, StringComparison.Ordinal));
+        sheet ??= metadata.Sheets?.FirstOrDefault(item => item.Data?.FirstOrDefault()?.RowData is { Count: > 0 });
+        var rows = sheet?.Data?.FirstOrDefault()?.RowData;
+        if (rows is null)
+        {
+            return notes;
+        }
+
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var text = rows[index].Values?.FirstOrDefault()?.Note;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                notes[startRow + index] = text;
             }
-        }).ToList();
-        await service.Spreadsheets
-            .BatchUpdate(new BatchUpdateSpreadsheetRequest { Requests = requests }, spreadsheetId)
-            .ExecuteAsync(cancellationToken)
-            .ConfigureAwait(false);
+        }
+
+        return notes;
     }
 
     private SheetsService CreateService()
@@ -129,13 +243,18 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
             return _service;
         }
 
-        var credential = GoogleCredential.FromFile(path).CreateScoped(SheetsService.Scope.Spreadsheets);
-        _service = new SheetsService(new BaseClientService.Initializer
+        var credential = CredentialFactory.FromFile<ServiceAccountCredential>(path)
+            .ToGoogleCredential()
+            .CreateScoped(SheetsService.Scope.Spreadsheets);
+        var replacement = new SheetsService(new BaseClientService.Initializer
         {
             HttpClientInitializer = credential,
             ApplicationName = "ViberAttendance"
         });
+        var previous = _service;
+        _service = replacement;
         _servicePath = path;
+        previous?.Dispose();
         return _service;
     }
 

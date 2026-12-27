@@ -6,8 +6,20 @@ namespace ViberAttendance.Tests;
 
 public sealed class SheetPlanningTests
 {
+    private static readonly string[] UpdatedAnnaRow = new[] { "安娜", "2026-11-17 19:01:00", "", "在线", "00:10:00", "call:member" };
+
     [Fact]
-    public void DetailSheetUsesEmptyRowAndUpdatesSameRecordLater()
+    public void InvalidRequiredColumnsCannotFallBackToColumnA()
+    {
+        var settings = new SheetSyncSettings { DetailStatusColumn = "A1", TimeColumn = "" };
+        Assert.Throws<InvalidOperationException>(() => DetailSheetColumns.From(settings));
+        Assert.Throws<InvalidOperationException>(() => TimeSheetPlanner.Plan([], settings, []));
+        Assert.Equal(0, SheetColumns.ParseRequired("a"));
+        Assert.Equal(701, SheetColumns.ParseRequired(" ZZ "));
+    }
+
+    [Fact]
+    public void DetailSheetAppendsAfterLastNameAndUpdatesSameRecordLater()
     {
         IReadOnlyList<IReadOnlyList<string>> rows =
         [
@@ -20,13 +32,13 @@ public sealed class SheetPlanningTests
 
         var first = DetailSheetPlanner.Plan(rows, [person]);
 
-        Assert.Contains(first.Cells, cell => cell.Row == 2 && cell.Column == 0 && cell.Value == "安娜");
+        Assert.Contains(first.Cells, cell => cell.Row == 4 && cell.Column == 0 && cell.Value == "安娜");
         Assert.DoesNotContain(first.Cells, cell => cell.Row == 3 && cell.Column == 0);
 
         var updatedGrid = new List<IReadOnlyList<string>>
         {
             rows[0],
-            new[] { "安娜", "2026-11-17 19:01:00", "", "在线", "00:10:00", "call:member" },
+            UpdatedAnnaRow,
             rows[2],
             rows[3]
         };
@@ -79,13 +91,14 @@ public sealed class SheetPlanningTests
         [
             ["别动", "", "姓名", "上线时间", "下线时间", "当前状态", "累计时长", "记录编号"],
             ["", "", "", "", "", "", "", ""],
-            ["别动", "", "别人", "x", "x", "x", "x", "keep"]
+            ["别动", "", "别人", "x", "x", "x", "x", "keep"],
+            ["保留"], ["更下面的数据"]
         ];
         var person = new DetailSheetPerson("call:member", "安娜", "2026-11-17 19:01:00", "", "在线", "00:10:00");
 
         var plan = DetailSheetPlanner.Plan(rows, [person], DetailSheetColumns.From(settings));
 
-        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 2 && cell.Value == "安娜");
+        Assert.Contains(plan.Cells, cell => cell.Row == 4 && cell.Column == 2 && cell.Value == "安娜");
         Assert.DoesNotContain(plan.Cells, cell => cell.Column is < 2 or > 6);
         Assert.DoesNotContain(plan.Cells, cell => cell.Row == 3);
     }
@@ -158,12 +171,13 @@ public sealed class SheetPlanningTests
 
         var plan = TimeSheetPlanner.Plan(rows, settings, [known, newbie, overflow]);
 
-        Assert.Contains(plan.Cells, cell => cell.Row == 3 && cell.Column == 1 && cell.Value.Contains("45分钟", StringComparison.Ordinal) && cell.Value.Contains('●', StringComparison.Ordinal) && cell.Value.Contains("备注", StringComparison.Ordinal));
+        Assert.Contains(plan.Cells, cell => cell.Row == 3 && cell.Column == 1 && cell.Value.Contains("45分钟", StringComparison.Ordinal) && cell.Value.Contains('●') && !cell.Value.Contains("备注", StringComparison.Ordinal));
+        Assert.Contains(plan.Notes, note => note.Row == 3 && note.Column == 1 && note.Text.Contains("备注", StringComparison.Ordinal));
         Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 0 && cell.Value == "新人");
-        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 1 && cell.Value.Contains('★', StringComparison.Ordinal) && cell.Value.Contains("90分钟", StringComparison.Ordinal));
+        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 1 && cell.Value.Contains('★') && cell.Value.Contains("90分钟", StringComparison.Ordinal));
         Assert.DoesNotContain(plan.Cells, cell => cell.Column == 2);
-        Assert.Equal(["放不下"], plan.OverflowNames);
-        Assert.DoesNotContain(plan.Cells, cell => cell.Row == 4);
+        Assert.Contains(plan.Inserts, insert => insert.BeforeRow == 4 && insert.Count == 1);
+        Assert.Contains(plan.Cells, cell => cell.Row == 4 && cell.Column == 0 && cell.Value == "放不下");
         Assert.Contains(plan.Colors, color => color.Row == 3 && color.Hex == "#F9A825");
         Assert.Contains(plan.Colors, color => color.Row == 2 && color.Hex == "#43A047");
     }
@@ -183,7 +197,7 @@ public sealed class SheetPlanningTests
         Assert.Contains("长档", longStay, StringComparison.Ordinal);
         Assert.StartsWith("优秀 ", longStay, StringComparison.Ordinal);
         Assert.Contains("120分钟", longStay, StringComparison.Ordinal);
-        Assert.Contains("备注", longStay, StringComparison.Ordinal);
+        Assert.DoesNotContain("备注", longStay, StringComparison.Ordinal);
         Assert.Contains("甲", shortStay, StringComparison.Ordinal);
         Assert.DoesNotContain("优秀", shortStay, StringComparison.Ordinal);
         Assert.Equal("长档", scheme.Resolve(TimeSpan.FromMinutes(120)).Symbol);
@@ -276,8 +290,255 @@ public sealed class SheetPlanningTests
         Assert.DoesNotContain(hidden.Cells, cell => cell.Column == 2);
     }
 
-    private static TimeSheetPerson Person(string name, int minutes) =>
-        new(name, new DateTimeOffset(2026, 11, 17, 19, 0, 0, TimeSpan.FromHours(1)), TimeSpan.FromMinutes(minutes), "备注");
+    [Fact]
+    public void RepeatedNameAddsMinutesAndKeepsTimesInTheNote()
+    {
+        var settings = new SheetSyncSettings
+        {
+            NameColumn = "A",
+            TimeColumn = "B",
+            StartRow = 2,
+            EndRow = 2
+        };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "时间"],
+            ["安娜", "10分钟"]
+        ];
+
+        var plan = TimeSheetPlanner.Plan(rows, settings, [Person("安 娜", 45)]);
+
+        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 1 && cell.Value.Contains("55分钟", StringComparison.Ordinal) && !cell.Value.Contains("备注", StringComparison.Ordinal));
+        Assert.Contains(plan.Notes, note => note.Row == 2 && note.Column == 1 && note.Text.Contains("备注", StringComparison.Ordinal));
+        Assert.Empty(plan.Inserts);
+    }
+
+    [Fact]
+    public void LiveSheetAppendsWhenEveryRowIsFilled()
+    {
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "上线时间", "下线时间", "当前状态", "累计时长"],
+            ["安娜", "旧", "旧", "desconectado", "3分钟"]
+        ];
+        var person = new DetailSheetPerson("id", "新人", "上线", "", "entrar en línea", "4分钟");
+
+        var plan = DetailSheetPlanner.Plan(rows, [person]);
+
+        Assert.Contains(plan.Inserts, insert => insert.BeforeRow == 3 && insert.Count == 1);
+        Assert.Contains(plan.Cells, cell => cell.Row == 3 && cell.Column == 0 && cell.Value == "新人");
+        Assert.DoesNotContain(plan.Cells, cell => cell.Row == 2 && cell.Column == 0 && cell.Value == "新人");
+    }
+
+    [Fact]
+    public void ExistingDateStaysAndANameBelowOtherContentIsUpdated()
+    {
+        var settings = new SheetSyncSettings { NameColumn = "A", TimeColumn = "B", StartRow = 2 };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "时间"],
+            ["其他", "别的内容"],
+            ["安娜", "11/1 ○ 10分钟"]
+        ];
+        var notes = new Dictionary<int, string> { [3] = "旧备注" };
+
+        var plan = TimeSheetPlanner.Plan(rows, settings, [Person("安娜", 45), Person("新人", 5)], notes);
+
+        Assert.Contains(plan.Inserts, insert => insert.BeforeRow == 2 && insert.Count == 1);
+        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 0 && cell.Value == "新人");
+        var updated = Assert.Single(plan.Cells, cell => cell.Row == 4 && cell.Column == 1);
+        Assert.Contains("11/1", updated.Value, StringComparison.Ordinal);
+        Assert.Contains("55分钟", updated.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("11/17", updated.Value, StringComparison.Ordinal);
+        Assert.Contains(plan.Notes, note => note.Row == 4 && note.Text.Contains("旧备注", StringComparison.Ordinal) && note.Text.Contains("备注", StringComparison.Ordinal));
+
+        var captured = TimeExportLedger.Capture(rows, notes, plan);
+        Assert.Contains(captured, item => !item.IsNote && item.Row == 4 && item.Column == 1 && item.Value == "11/1 ○ 10分钟");
+        Assert.Contains(captured, item => !item.IsNote && item.Row == 2 && item.Column == 0 && item.Value.Length == 0);
+        Assert.Contains(captured, item => item.IsNote && item.Row == 4 && item.Value == "旧备注");
+    }
+
+    [Fact]
+    public void MissingCustomNumberDoesNotEraseAnExistingCode()
+    {
+        var settings = new SheetSyncSettings
+        {
+            NameColumn = "A",
+            TimeColumn = "B",
+            TimeCodeEnabled = true,
+            TimeCodeColumn = "C",
+            StartRow = 2
+        };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "时间", "自定义号码"],
+            ["安娜", "10分钟", "已有"]
+        ];
+
+        var plan = TimeSheetPlanner.Plan(rows, settings, [Person("安娜", 5)]);
+
+        Assert.DoesNotContain(plan.Cells, cell => cell.Column == 2);
+
+        settings.DetailCodeEnabled = true;
+        settings.DetailCodeColumn = "F";
+        IReadOnlyList<IReadOnlyList<string>> live =
+        [
+            ["姓名", "上线时间", "下线时间", "当前状态", "累计时长", "自定义号码"],
+            ["安娜", "旧", "", "desconectado", "3分钟", "已有"]
+        ];
+        var detail = DetailSheetPlanner.Plan(
+            live,
+            [new DetailSheetPerson("id", "安娜", "上线", "", "entrar en línea", "4分钟")],
+            DetailSheetColumns.From(settings),
+            CustomNumberDirectory.Index(settings.CustomNumbers));
+        Assert.DoesNotContain(detail.Cells, cell => cell.Column == 5);
+    }
+
+    [Fact]
+    public void ACallAlreadyRegisteredIsNotAddedAgainAndUnreadNotesStay()
+    {
+        var callId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        Assert.Empty(TimeExportLedger.Unseen([callId], [callId.ToString("D")]));
+        Assert.Single(TimeExportLedger.Unseen([callId], []));
+
+        var settings = new SheetSyncSettings { NameColumn = "A", TimeColumn = "B", StartRow = 2 };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows = [["姓名", "时间"], ["安娜", "10分钟"]];
+        var plan = TimeSheetPlanner.Plan(
+            rows,
+            settings,
+            [Person("安娜", 45)],
+            new Dictionary<int, string> { [2] = "旧备注" },
+            replaceExistingNotes: false);
+
+        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 1 && cell.Value.Contains("55分钟", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan.Notes, note => note.Row == 2);
+    }
+
+    [Fact]
+    public void SameNameWithoutIdentityStillAddsMinutesOnOneRow()
+    {
+        var settings = new SheetSyncSettings { NameColumn = "A", TimeColumn = "B", StartRow = 2 };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows = [["姓名", "时间"], ["张三", "10分钟"]];
+
+        var plan = TimeSheetPlanner.Plan(rows, settings, [Person("张三", 4), Person("张 三", 6)]);
+
+        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 1 && cell.Value.Contains("20分钟", StringComparison.Ordinal));
+        Assert.Empty(plan.Inserts);
+    }
+
+    [Fact]
+    public void DifferentIdentitiesDoNotShareAFinalSheetCellOrNumber()
+    {
+        var settings = new SheetSyncSettings
+        {
+            NameColumn = "A",
+            TimeColumn = "B",
+            TimeCodeEnabled = true,
+            TimeCodeColumn = "C",
+            StartRow = 2,
+            CustomNumbers =
+            [
+                new CustomNumber { Name = "张三", Code = "18", Identity = "aaa" },
+                new CustomNumber { Name = "张三", Code = "27", Identity = "bbb" }
+            ]
+        };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "时间", "自定义号码"],
+            ["张三", "10分钟", "旧"]
+        ];
+
+        var plan = TimeSheetPlanner.Plan(rows, settings, [Person("张三", 5, "aaa"), Person("张三", 6, "bbb")]);
+
+        var code18 = Assert.Single(plan.Cells, cell => cell.Column == 2 && cell.Value == "18");
+        var code27 = Assert.Single(plan.Cells, cell => cell.Column == 2 && cell.Value == "27");
+        Assert.NotEqual(code18.Row, code27.Row);
+        Assert.Contains(plan.Cells, cell => cell.Row == code18.Row && cell.Column == 0 && cell.Value == "张三");
+        Assert.Contains(plan.Cells, cell => cell.Row == code27.Row && cell.Column == 0 && cell.Value == "张三");
+        Assert.DoesNotContain(plan.Cells, cell => cell.Row != code18.Row && cell.Row != code27.Row && cell.Column == 2);
+
+        IReadOnlyList<IReadOnlyList<string>> again =
+        [
+            ["姓名", "时间", "自定义号码"],
+            ["张三", "10分钟", "旧"],
+            ["张三", "5分钟", "18"],
+            ["张三", "6分钟", "27"]
+        ];
+        var second = TimeSheetPlanner.Plan(again, settings, [Person("张三", 2, "aaa"), Person("张三", 3, "bbb")]);
+        Assert.Empty(second.Inserts);
+        Assert.Contains(second.Cells, cell => cell.Row == 3 && cell.Column == 1 && cell.Value.Contains("7分钟", StringComparison.Ordinal));
+        Assert.Contains(second.Cells, cell => cell.Row == 4 && cell.Column == 1 && cell.Value.Contains("9分钟", StringComparison.Ordinal));
+        Assert.DoesNotContain(second.Cells, cell => cell.Row == 2 && cell.Column == 2);
+    }
+
+    [Fact]
+    public void DifferentIdentitiesStayApartOnTheLiveSheet()
+    {
+        var settings = new SheetSyncSettings
+        {
+            DetailCodeEnabled = true,
+            DetailCodeColumn = "F",
+            CustomNumbers =
+            [
+                new CustomNumber { Name = "张三", Code = "18", Identity = "aaa" },
+                new CustomNumber { Name = "张三", Code = "27", Identity = "bbb" }
+            ]
+        };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "上线时间", "下线时间", "当前状态", "累计时长", "自定义号码"],
+            ["张三", "旧", "旧", "desconectado", "3分钟", "旧号"]
+        ];
+
+        var plan = DetailSheetPlanner.Plan(
+            rows,
+            [
+                new DetailSheetPerson("a", "张三", "上线", "", "entrar en línea", "4分钟", "aaa"),
+                new DetailSheetPerson("b", "张三", "上线", "", "entrar en línea", "5分钟", "bbb")
+            ],
+            DetailSheetColumns.From(settings),
+            CustomNumberDirectory.Index(settings.CustomNumbers));
+
+        Assert.DoesNotContain(plan.Cells, cell => cell.Row == 2);
+        var code18 = Assert.Single(plan.Cells, cell => cell.Column == 5 && cell.Value == "18");
+        var code27 = Assert.Single(plan.Cells, cell => cell.Column == 5 && cell.Value == "27");
+        Assert.NotEqual(code18.Row, code27.Row);
+    }
+
+    [Fact]
+    public void AUniqueNameStillUpdatesTheExistingRowByIdentity()
+    {
+        var settings = new SheetSyncSettings
+        {
+            DetailCodeEnabled = true,
+            DetailCodeColumn = "F",
+            CustomNumbers = [new CustomNumber { Name = "张三", Code = "18", Identity = "aaa" }]
+        };
+        settings.Normalize();
+        IReadOnlyList<IReadOnlyList<string>> rows =
+        [
+            ["姓名", "上线时间", "下线时间", "当前状态", "累计时长", "自定义号码"],
+            ["张三", "旧", "旧", "desconectado", "3分钟", "已有"]
+        ];
+
+        var plan = DetailSheetPlanner.Plan(
+            rows,
+            [new DetailSheetPerson("a", "张三", "上线", "", "entrar en línea", "4分钟", "aaa")],
+            DetailSheetColumns.From(settings),
+            CustomNumberDirectory.Index(settings.CustomNumbers));
+
+        Assert.Contains(plan.Cells, cell => cell.Row == 2 && cell.Column == 5 && cell.Value == "18");
+    }
+
+    private static TimeSheetPerson Person(string name, int minutes, string? identity = null) =>
+        new(name, new DateTimeOffset(2026, 11, 17, 19, 0, 0, TimeSpan.FromHours(1)), TimeSpan.FromMinutes(minutes), "备注", identity);
 
     private static AttendanceIntervalRecord Interval(
         Guid callId,

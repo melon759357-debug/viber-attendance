@@ -12,6 +12,7 @@ TestResults/
 *.db
 *.db-shm
 *.db-wal
+settings.json
 *.tmp
 .env
 .env.*
@@ -20,3 +21,12 @@ TestResults/
 *service-account*.json
 credentials.json
 client_secret*.json
+# Local signing material and development secrets
+*.pfx
+*.p12
+*.key
+*.jks
+*.snk
+*.pvk
+*.db-journal
+secrets.json

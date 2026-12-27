@@ -29,7 +29,7 @@
 
         <StackPanel>
             <TextBlock Style="{StaticResource PageTitleStyle}" Text="自定义号码" />
-            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="按名字自动对照当前记录、历史记录、实时和最终。空格不影响。" />
+            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="填了内部编号就按编号对照，没填仍按名字；空格不影响。内部编号要等对方出现在通话画面后，从当前记录或历史记录单击复制。自己的编号是 self。" />
         </StackPanel>
 
         <WrapPanel Grid.Row="1" Margin="0,14,0,12">
@@ -58,6 +58,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="名字" HeaderStyle="{StaticResource NumberHeaderStyle}" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*" />
                     <DataGridTextColumn Header="号码" HeaderStyle="{StaticResource NumberHeaderStyle}" Binding="{Binding Code, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                    <DataGridTextColumn Header="内部编号" HeaderStyle="{StaticResource NumberHeaderStyle}" Binding="{Binding Identity, UpdateSourceTrigger=PropertyChanged}" Width="*" />
                 </DataGrid.Columns>
             </DataGrid>
         </controls:ShrinkToContent>

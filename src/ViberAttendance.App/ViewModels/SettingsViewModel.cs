@@ -8,6 +8,7 @@ using ViberAttendance.App.Commands;
 using ViberAttendance.App.Services;
 using ViberAttendance.Core.Configuration;
 using ViberAttendance.Core.Contracts;
+using ViberAttendance.Core.Models;
 using ViberAttendance.Core.Sheets;
 
 namespace ViberAttendance.App.ViewModels;
@@ -21,6 +22,7 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly IFileDialogService _fileDialogs;
     private readonly LinkSheetGridClient _linkClient;
     private readonly ISheetAttendanceSync _sheetSync;
+    private readonly IAttendanceRepository _repository;
     private int _versionClickCount;
     private DateTimeOffset _lastVersionClick;
     private string _statusMessage = "设置会保存在本机。";
@@ -34,19 +36,22 @@ public sealed class SettingsViewModel : ObservableObject
     private string _newCustomNumberName = string.Empty;
     private string _newCustomNumberCode = string.Empty;
     private CustomNumber? _selectedCustomNumber;
+    private Task? _historyLoad;
 
     public SettingsViewModel(
         AppSettings settings,
         ISettingsStore settingsStore,
         IFileDialogService fileDialogs,
         LinkSheetGridClient linkClient,
-        ISheetAttendanceSync sheetSync)
+        ISheetAttendanceSync sheetSync,
+        IAttendanceRepository repository)
     {
         _settings = settings;
         _settingsStore = settingsStore;
         _fileDialogs = fileDialogs;
         _linkClient = linkClient;
         _sheetSync = sheetSync;
+        _repository = repository;
         _initialDatabasePath = settings.DatabasePath;
         Schemes = new ObservableCollection<TimeMarkScheme>(settings.SheetSync.Schemes);
         CustomNumbers = new ObservableCollection<CustomNumber>(settings.SheetSync.CustomNumbers);
@@ -56,6 +61,11 @@ public sealed class SettingsViewModel : ObservableObject
         RefreshAccountEmail();
         SaveCommand = new AsyncRelayCommand(SaveAsync);
         RegisterTimeCommand = new AsyncRelayCommand(RegisterTimeAsync);
+        RegisterAllHistoryCommand = new AsyncRelayCommand(RegisterAllHistoryAsync);
+        ClearTimeSheetCommand = new AsyncRelayCommand(ClearTimeSheetAsync);
+        OpenTimeSheetCommand = new RelayCommand(() => OpenSheet(_settings.SheetSync.TimeSpreadsheetUrl));
+        OpenDetailSheetCommand = new RelayCommand(() => OpenSheet(_settings.SheetSync.DetailSpreadsheetUrl));
+        LoadHistoryChoicesCommand = new AsyncRelayCommand(LoadHistoryChoicesAsync);
         VersionClickCommand = new RelayCommand(HandleVersionClick);
         BrowseKeyCommand = new RelayCommand(BrowseKey);
         BrowseDataFolderCommand = new RelayCommand(BrowseDataFolder);
@@ -223,6 +233,12 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ICommand SaveCommand { get; }
     public ICommand RegisterTimeCommand { get; }
+    public ICommand RegisterAllHistoryCommand { get; }
+    public ICommand ClearTimeSheetCommand { get; }
+    public ICommand OpenTimeSheetCommand { get; }
+    public ICommand OpenDetailSheetCommand { get; }
+    public ICommand LoadHistoryChoicesCommand { get; }
+    public ObservableCollection<HistoryExportChoice> HistoryChoices { get; } = [];
     public ICommand VersionClickCommand { get; }
     public ICommand BrowseKeyCommand { get; }
     public ICommand BrowseDataFolderCommand { get; }
@@ -338,10 +354,74 @@ public sealed class SettingsViewModel : ObservableObject
 
     private async Task RegisterTimeAsync()
     {
+        await LoadHistoryChoicesAsync().ConfigureAwait(true);
+        var ids = HistoryChoices.Where(item => item.IsSelected).Select(item => item.CallId).ToArray();
+        if (ids.Length == 0)
+        {
+            StatusMessage = "请先勾选要登记的记录，或点登记全部历史。";
+            return;
+        }
+
+        await RegisterIdsAsync(ids).ConfigureAwait(true);
+    }
+
+    private async Task RegisterAllHistoryAsync()
+    {
+        await LoadHistoryChoicesAsync().ConfigureAwait(true);
+        var ids = HistoryChoices.Select(item => item.CallId).ToArray();
+        if (ids.Length == 0)
+        {
+            StatusMessage = "没有可登记的历史记录。";
+            return;
+        }
+
+        await RegisterIdsAsync(ids).ConfigureAwait(true);
+    }
+
+    private async Task RegisterIdsAsync(IReadOnlyCollection<Guid> ids)
+    {
         PersistScheme();
         await _settingsStore.SaveAsync(_settings).ConfigureAwait(true);
         StatusMessage = "正在登记…";
-        StatusMessage = await _sheetSync.RegisterTimeAsync().ConfigureAwait(true);
+        var message = await _sheetSync.RegisterTimeAsync(ids).ConfigureAwait(true);
+        StatusMessage = _settings.SheetSync.CustomNumbers.Count > 0 && !_settings.SheetSync.TimeCodeEnabled
+            ? message + " 没有打开「导出自定义号码」，号码列这次没写。"
+            : message;
+        await _settingsStore.SaveAsync(_settings).ConfigureAwait(true);
+    }
+
+    private async Task ClearTimeSheetAsync()
+    {
+        PersistScheme();
+        StatusMessage = "正在清空表格…";
+        StatusMessage = await _sheetSync.ClearTimeExportAsync().ConfigureAwait(true);
+        await _settingsStore.SaveAsync(_settings).ConfigureAwait(true);
+    }
+
+    public Task LoadHistoryChoicesAsync()
+    {
+        if (_historyLoad is { IsCompleted: false })
+        {
+            return _historyLoad;
+        }
+
+        _historyLoad = LoadHistoryChoicesCoreAsync();
+        return _historyLoad;
+    }
+
+    private async Task LoadHistoryChoicesCoreAsync()
+    {
+        var calls = await _repository.GetCallsAsync().ConfigureAwait(true);
+        var selected = HistoryChoices.Where(item => item.IsSelected).Select(item => item.CallId).ToHashSet();
+        HistoryChoices.Clear();
+        foreach (var call in calls)
+        {
+            var choice = new HistoryExportChoice(
+                call.CallId,
+                $"{call.StartedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}  {call.ParticipantCount} 人");
+            choice.IsSelected = selected.Contains(call.CallId);
+            HistoryChoices.Add(choice);
+        }
     }
 
     private void PersistScheme()
@@ -350,7 +430,7 @@ public sealed class SettingsViewModel : ObservableObject
         _settings.SheetSync.Schemes = Schemes.ToList();
         _settings.SheetSync.CustomNumbers = CustomNumbers.ToList();
         _settings.SheetSync.ActiveSchemeName = SelectedScheme?.Name ?? "默认";
-        _settings.Normalize(_settings.DatabasePath, _settings.ExportFolder);
+        _settings.SheetSync.Normalize();
         SelectedScheme = Schemes.FirstOrDefault(scheme =>
             scheme.Name.Equals(_settings.SheetSync.ActiveSchemeName, StringComparison.OrdinalIgnoreCase));
         ReplaceCustomNumbers(_settings.SheetSync.CustomNumbers);
@@ -396,7 +476,7 @@ public sealed class SettingsViewModel : ObservableObject
         var parsed = CustomNumberDirectory.Parse(text);
         if (parsed.Count == 0)
         {
-            StatusMessage = "没有读到号码。从表格复制两列，第一列名字，第二列号码。";
+            StatusMessage = "没有读到号码。从表格复制两列：名字、号码。或三列：名字、号码、内部编号。";
             return;
         }
 
@@ -443,13 +523,14 @@ public sealed class SettingsViewModel : ObservableObject
         try
         {
             var pending = CustomNumbers
-                .Where(item => CustomNumberDirectory.Key(item.Name).Length == 0 || string.IsNullOrWhiteSpace(item.Code))
+                .Where(item => string.IsNullOrWhiteSpace(item.Code) ||
+                    (CustomNumberDirectory.Key(item.Name).Length == 0 && string.IsNullOrWhiteSpace(item.Identity)))
                 .ToList();
             RememberTiers();
             _settings.SheetSync.Schemes = Schemes.ToList();
             _settings.SheetSync.CustomNumbers = CustomNumbers.ToList();
             _settings.SheetSync.ActiveSchemeName = SelectedScheme?.Name ?? "默认";
-            _settings.Normalize(_settings.DatabasePath, _settings.ExportFolder);
+            _settings.SheetSync.Normalize();
             if (pending.Count == 0)
             {
                 SelectedScheme = Schemes.FirstOrDefault(scheme =>
@@ -597,6 +678,17 @@ public sealed class SettingsViewModel : ObservableObject
     private static void OpenSite(string url)
     {
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    }
+
+    private void OpenSheet(string? url)
+    {
+        if (!LinkSheetProtocol.TryGetOpenAddress(url, out var address))
+        {
+            StatusMessage = "请先填写谷歌表格链接。";
+            return;
+        }
+
+        OpenSite(address);
     }
 
     private void BrowseKey()
@@ -748,5 +840,25 @@ public sealed class SettingsViewModel : ObservableObject
         }
 
         ServiceAccountEmail = email;
+    }
+}
+
+public sealed class HistoryExportChoice : ObservableObject
+{
+    public HistoryExportChoice(Guid callId, string label)
+    {
+        CallId = callId;
+        Label = label;
+    }
+
+    public Guid CallId { get; }
+    public string Label { get; }
+
+    private bool _isSelected;
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
     }
 }

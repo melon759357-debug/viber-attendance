@@ -12,6 +12,22 @@ public sealed class ViberWindowEvaluatorTests
     ];
 
     [Fact]
+    public void CompactCallSurfaceWinsOverMinimizedCall()
+    {
+        var compact = new WindowInspectionSnapshot
+        {
+            Hwnd = 12, ProcessId = 100, HasOwner = true,
+            Bounds = new PixelRect(0, 0, 240, 150), HasCallSurface = true
+        };
+        var old = new WindowInspectionSnapshot
+        {
+            Hwnd = 11, ProcessId = 100, IsMinimized = true,
+            Bounds = new PixelRect(0, 0, 800, 600), CallSignalCount = 5
+        };
+        Assert.Equal(12L, _evaluator.Evaluate(OneProcess, [old, compact]).CallWindow?.Hwnd);
+    }
+
+    [Fact]
     public void OneVisibleMainWindowAndTwelveHiddenWindowsProducesOneUsableCandidate()
     {
         var snapshots = new List<WindowInspectionSnapshot>

@@ -62,8 +62,8 @@
                     </TextBlock>
                 </Grid>
                 <Button MinWidth="72" Margin="0,0,8,8" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding ImportArchiveCommand}" Content="导入" />
-                <Button MinWidth="72" Margin="0,0,8,8" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding ExportArchiveCommand}" Content="导出" />
-                <Button MinWidth="72" Margin="0,0,8,8" Style="{StaticResource SmallActionButtonStyle}" Foreground="{DynamicResource ErrorRedBrush}" Command="{Binding ClearCommand}" Content="清空" />
+                <Button MinWidth="120" Margin="0,0,8,8" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding ExportArchiveCommand}" Content="导出本机数据" />
+                <Button MinWidth="120" Margin="0,0,8,8" Style="{StaticResource SmallActionButtonStyle}" Foreground="{DynamicResource ErrorRedBrush}" Command="{Binding ClearCommand}" Content="清空历史记录" />
             </WrapPanel>
         </Border>
 
@@ -77,24 +77,24 @@
                     <StackPanel Margin="16,8,16,4">
                         <TextBlock FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="None" Text="通话记录" />
                         <WrapPanel Margin="0,8,0,0">
-                            <Button Margin="0,0,6,6" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding WriteSheetCommand}" Content="写入表格" />
+                            <Button Margin="0,0,6,6" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding WriteSheetCommand}" Content="写入全部到实时" />
+                            <Button Margin="0,0,6,6" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding RegisterHistoryCommand}" Content="登记" />
                             <Button Margin="0,0,6,6" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding ExportCommand}" Content="导出这场" />
-                            <Button Margin="0,0,4,6" Style="{StaticResource SmallActionButtonStyle}" Foreground="{DynamicResource ErrorRedBrush}" BorderBrush="Transparent" Command="{Binding DeleteCommand}" ToolTip="删除所选记录">
+                            <Button Margin="0,0,6,6" Style="{StaticResource SmallActionButtonStyle}" Foreground="{DynamicResource ErrorRedBrush}" BorderBrush="Transparent" Command="{Binding DeleteCommand}" ToolTip="删除所选记录">
                                 <StackPanel Orientation="Horizontal">
                                     <Path Width="14" Height="14" Data="{StaticResource TrashIconGeometry}" Stretch="Uniform" Stroke="{DynamicResource ErrorRedBrush}" StrokeThickness="1.4" />
                                     <TextBlock Margin="6,0,0,0" Foreground="{DynamicResource ErrorRedBrush}" Text="删除" />
                                 </StackPanel>
                             </Button>
-                            <Button Margin="0,0,0,6" Style="{StaticResource IconButtonStyle}" Command="{Binding RefreshCommand}" ToolTip="刷新">
-                                <Path Width="16" Height="16" Data="{StaticResource RefreshIconGeometry}" Stretch="Uniform"
-                                      Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.5" />
-                            </Button>
+                            <Button Margin="0,0,0,6" Style="{StaticResource SmallActionButtonStyle}" Command="{Binding RefreshCommand}" Content="刷新" />
                         </WrapPanel>
                     </StackPanel>
                     <DataGrid Grid.Row="1"
                               ItemsSource="{Binding FilteredRecords}"
                               SelectedItem="{Binding SelectedRecord}"
                               AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              PreviewMouseLeftButtonUp="CopyCell_Click"
                               RowStyle="{StaticResource HistoryRowStyle}"
                               ColumnHeaderStyle="{StaticResource HistoryHeaderStyle}"
                               CellStyle="{StaticResource HistoryCellStyle}"
@@ -151,6 +151,8 @@
                               ItemsSource="{Binding Details}"
                               SelectedItem="{Binding SelectedInterval}"
                               AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              PreviewMouseLeftButtonUp="CopyCell_Click"
                               RowStyle="{StaticResource HistoryRowStyle}"
                               ColumnHeaderStyle="{StaticResource HistoryHeaderStyle}"
                               CellStyle="{StaticResource HistoryCellStyle}"

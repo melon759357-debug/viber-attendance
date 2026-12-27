@@ -200,6 +200,25 @@ public interface ISheetGridClient
         IReadOnlyList<SheetCell> cells,
         IReadOnlyList<SheetColor> colors,
         CancellationToken cancellationToken = default);
+
+    Task WriteLayoutAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        IReadOnlyList<SheetCell> cells,
+        IReadOnlyList<SheetColor> colors,
+        IReadOnlyList<SheetNote> notes,
+        IReadOnlyList<SheetInsert> inserts,
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(spreadsheetUrl, sheetName, cells, colors, cancellationToken);
+
+    Task<IReadOnlyDictionary<int, string>> ReadNotesAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        int column,
+        int startRow,
+        int endRow,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyDictionary<int, string>>(new Dictionary<int, string>());
 }
 
 /// <summary>把一场通话的考勤写入已启用的谷歌表格。</summary>
@@ -209,8 +228,12 @@ public interface ISheetAttendanceSync
     Task PushInterruptedAsync(CancellationToken cancellationToken = default);
     /// <summary>把本机全部历史写入实时明细表。返回给界面的说明不含链接。</summary>
     Task<string> PushHistoryAsync(CancellationToken cancellationToken = default);
-    /// <summary>把当前或最近一场写入最终表格。返回给界面的说明不含链接。</summary>
+    /// <summary>把指定的本机记录写入最终表格。不传记录时登记当前或最近一场。</summary>
     Task<string> RegisterTimeAsync(CancellationToken cancellationToken = default);
+    Task<string> RegisterTimeAsync(IReadOnlyCollection<Guid> callIds, CancellationToken cancellationToken = default) =>
+        RegisterTimeAsync(cancellationToken);
+    Task<string> ClearTimeExportAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult("这次没有可清空的最终表格数据。");
 
     /// <summary>自定义号码变更后，把已勾选的号码列补进实时和最终里已经有的人。</summary>
     Task<string> RefreshCustomNumbersAsync(CancellationToken cancellationToken = default) =>

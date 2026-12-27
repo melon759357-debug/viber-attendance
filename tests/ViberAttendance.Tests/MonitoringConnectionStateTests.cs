@@ -1,4 +1,4 @@
-using ViberAttendance.App.Services;
+﻿using ViberAttendance.App.Services;
 using ViberAttendance.App.ViewModels;
 using ViberAttendance.Core.Configuration;
 using ViberAttendance.Core.Contracts;
@@ -9,12 +9,12 @@ namespace ViberAttendance.Tests;
 public sealed class MonitoringConnectionStateTests
 {
     [Fact]
-    public async Task WhenViberNotRunning_StateIsViberNotRunning()
+    public async Task WhenViberNotRunningStateIsViberNotRunning()
     {
         var locator = new FakeWindowLocator(new ViberWindowDiscoveryResult(0, 0, 0, [], [], [], null, null));
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.ViberNotRunning);
 
         Assert.Equal(ConnectionState.ViberNotRunning, coordinator.ConnectionState);
@@ -22,13 +22,13 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public async Task WhenProcessFound_DoesNotShowNotConnected()
+    public async Task WhenProcessFoundDoesNotShowNotConnected()
     {
         var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "", ["ProcessName"]);
         var locator = new FakeWindowLocator(new ViberWindowDiscoveryResult(1, 0, 0, [process], [], [], null, null));
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.ViberProcessFound);
 
         Assert.NotEqual(UserFacingStatuses.ViberNotRunning, UserFacingStatuses.GetConnectionStatus(coordinator.ConnectionState));
@@ -36,7 +36,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public async Task WhenWindowFoundWithoutCall_ShowsConnectedNoCall()
+    public async Task WhenWindowFoundWithoutCallShowsConnectedNoCall()
     {
         var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
         var window = CreateWindow(10, callSignals: 0);
@@ -44,7 +44,7 @@ public sealed class MonitoringConnectionStateTests
             1, 1, 1, [process], [window], [window], window, null));
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.CallNotDetected);
 
         Assert.Equal(UserFacingStatuses.CallNotDetected, UserFacingStatuses.GetConnectionStatus(coordinator.ConnectionState));
@@ -53,7 +53,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public async Task WhenCallWithoutParticipants_IsParticipantPanelNotFound()
+    public async Task WhenCallWithoutParticipantsIsParticipantPanelNotFound()
     {
         var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
         var window = CreateWindow(10, callSignals: 3);
@@ -62,7 +62,7 @@ public sealed class MonitoringConnectionStateTests
         var detector = new FakeParticipantDetector(new ParticipantDetectionResult(false, []));
         await using var coordinator = CreateCoordinator(locator, detector);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.ParticipantPanelNotFound);
 
         Assert.Equal(ConnectionState.ParticipantPanelNotFound, coordinator.ConnectionState);
@@ -70,7 +70,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public async Task WhenUiaAccessDenied_KeepsConnected()
+    public async Task WhenUiaAccessDeniedKeepsConnected()
     {
         var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
         var window = CreateWindow(10, callSignals: 3);
@@ -79,7 +79,7 @@ public sealed class MonitoringConnectionStateTests
         var detector = new FakeParticipantDetector(new ParticipantDetectionResult(false, [], IsUiAutomationAccessDenied: true));
         await using var coordinator = CreateCoordinator(locator, detector);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.ParticipantReadingFailed);
 
         Assert.Equal(ConnectionState.ParticipantReadingFailed, coordinator.ConnectionState);
@@ -87,7 +87,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public async Task EmptyParticipantList_DoesNotBecomeNotRunning()
+    public async Task EmptyParticipantListDoesNotBecomeNotRunning()
     {
         var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
         var window = CreateWindow(10, callSignals: 3);
@@ -96,19 +96,19 @@ public sealed class MonitoringConnectionStateTests
         var detector = new FakeParticipantDetector(new ParticipantDetectionResult(true, []));
         await using var coordinator = CreateCoordinator(locator, detector);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.ParticipantReadingFailed);
 
         Assert.NotEqual(ConnectionState.ViberNotRunning, coordinator.ConnectionState);
     }
 
     [Fact]
-    public async Task DetectionException_RestoresIsDetectingFalseAndKeepsRetryable()
+    public async Task DetectionExceptionRestoresIsDetectingFalseAndKeepsRetryable()
     {
         var locator = new ThrowingWindowLocator();
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.DetectionTemporarilyFailed);
         await WaitForAsync(() => !coordinator.IsDetecting);
 
@@ -125,9 +125,9 @@ public sealed class MonitoringConnectionStateTests
             new ViberWindowDiscoveryResult(0, 0, 0, [], [], [], null, null));
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.CallNotDetected);
-        await coordinator.RetryDetectionAsync();
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() =>
             coordinator.ConnectionState is ConnectionState.DetectionTemporarilyFailed
                 or ConnectionState.CallNotDetected
@@ -146,7 +146,7 @@ public sealed class MonitoringConnectionStateTests
             new ViberWindowDiscoveryResult(1, 1, 1, [process], [window], [window], window, null));
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.ViberNotRunning);
         await WaitForAsync(() => coordinator.ConnectionState == ConnectionState.CallNotDetected, TimeSpan.FromSeconds(8));
 
@@ -159,11 +159,11 @@ public sealed class MonitoringConnectionStateTests
         var locator = new SlowWindowLocator(TimeSpan.FromMilliseconds(500));
         await using var coordinator = CreateCoordinator(locator);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => locator.CallCount >= 1);
 
-        var first = coordinator.RetryDetectionAsync();
-        var second = coordinator.RetryDetectionAsync();
+        var first = coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var second = coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
         await Task.WhenAll(first, second);
         await WaitForAsync(() => !coordinator.IsDetecting);
 
@@ -171,7 +171,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public async Task DetectionException_RetryCommandRemainsExecutable()
+    public async Task DetectionExceptionRetryCommandRemainsExecutable()
     {
         var locator = new ThrowingWindowLocator();
         await using var coordinator = CreateCoordinator(locator);
@@ -184,7 +184,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public void RetryDetectionCommand_CanExecuteWhenNotDetecting()
+    public void RetryDetectionCommandCanExecuteWhenNotDetecting()
     {
         var locator = new FakeWindowLocator(new ViberWindowDiscoveryResult(0, 0, 0, [], [], [], null, null));
         var coordinator = CreateCoordinator(locator);
@@ -194,7 +194,7 @@ public sealed class MonitoringConnectionStateTests
     }
 
     [Fact]
-    public void FullDiagnosticFileName_UsesExpectedPrefix()
+    public void FullDiagnosticFileNameUsesExpectedPrefix()
     {
         var name = FullDiagnosticFileNames.CreateJsonFileName(new DateTimeOffset(2026, 7, 18, 1, 2, 3, TimeSpan.Zero));
         Assert.Equal("viber-full-diagnostic-20260718-010203.json", name);
@@ -213,21 +213,47 @@ public sealed class MonitoringConnectionStateTests
             [new ParticipantObservation("甲", "id", null, DetectionSource.UiAutomation, 0.9, clock.UtcNow)]));
         await using var coordinator = CreateCoordinator(locator, detector, clock, fastScanSeconds: 30);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.CurrentCallId is not null);
 
         var quiet = call with { CallSignalCount = 0, CandidateType = ViberWindowCandidateType.MainWindow };
         current = new ViberWindowDiscoveryResult(1, 1, 1, [process], [quiet], [quiet], quiet, null);
-        await coordinator.RetryDetectionAsync();
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
         Assert.NotNull(coordinator.CurrentCallId);
 
-        clock.UtcNow = clock.UtcNow.AddSeconds(6);
-        await coordinator.RetryDetectionAsync();
+        clock.UtcNow = clock.UtcNow.AddSeconds(30);
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotNull(coordinator.CurrentCallId);
+
+        clock.UtcNow = clock.UtcNow.AddSeconds(31);
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Null(coordinator.CurrentCallId);
     }
 
     [Fact]
-    public async Task MinimizedCallKeepsTheRosterWithoutReadingAgain()
+    public async Task CallStartingAfterIdleCanBeDetectedMinimized()
+    {
+        var clock = new FakeClock();
+        var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
+        var call = CreateWindow(10, callSignals: 3) with { IsMinimized = true };
+        var chat = CreateWindow(20, callSignals: 0);
+        ViberWindowDiscoveryResult current = new(1, 1, 1, [process], [chat], [chat], chat, null);
+        var locator = new MutableWindowLocator(() => current);
+        var detector = new CountingDetector(new ParticipantDetectionResult(
+            true,
+            [new ParticipantObservation("甲", "id", null, DetectionSource.UiAutomation, 0.9, clock.UtcNow)]));
+        await using var coordinator = CreateCoordinator(locator, detector, clock, fastScanSeconds: 30);
+
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+        await WaitForAsync(() => !coordinator.IsDetecting);
+        Assert.Null(coordinator.CurrentCallId);
+        current = new(1, 2, 1, [process], [chat, call], [chat, call], chat, call);
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
+        await WaitForAsync(() => coordinator.CurrentCallId is not null);
+    }
+
+    [Fact]
+    public async Task MinimizedCallKeepsReadingTheRosterWhenViberExposesIt()
     {
         var clock = new FakeClock();
         var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
@@ -239,7 +265,7 @@ public sealed class MonitoringConnectionStateTests
             [new ParticipantObservation("甲", "id", null, DetectionSource.UiAutomation, 0.9, clock.UtcNow)]));
         await using var coordinator = CreateCoordinator(locator, detector, clock, fastScanSeconds: 30);
 
-        await coordinator.StartAsync();
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
         await WaitForAsync(() => coordinator.CurrentCallId is not null);
         var readsBeforeMinimize = detector.Calls;
 
@@ -247,10 +273,70 @@ public sealed class MonitoringConnectionStateTests
         var minimized = call with { IsMinimized = true, CallSignalCount = 0, CandidateType = ViberWindowCandidateType.MainWindow };
         current = new ViberWindowDiscoveryResult(1, 2, 1, [process], [chat, minimized], [chat, minimized], chat, null);
         clock.UtcNow = clock.UtcNow.AddSeconds(30);
-        await coordinator.RetryDetectionAsync();
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotNull(coordinator.CurrentCallId);
-        Assert.Equal(readsBeforeMinimize, detector.Calls);
+        Assert.True(detector.Calls > readsBeforeMinimize);
+    }
+
+    [Fact]
+    public async Task UnreadableMinimizedCallMarksPeopleUnverifiedAndRestoreContinuesTheCall()
+    {
+        var clock = new FakeClock();
+        var process = new ViberProcessInfo(1, "Viber", @"C:\Viber\Viber.exe", "Viber", "Viber", 0, "Viber", ["ProcessName"]);
+        var call = CreateWindow(10, callSignals: 3);
+        ViberWindowDiscoveryResult current = new(1, 1, 1, [process], [call], [call], call, call);
+        var locator = new MutableWindowLocator(() => current);
+        var person = new ParticipantDetectionResult(
+            true,
+            [new ParticipantObservation("甲", "id", null, DetectionSource.UiAutomation, 0.9, clock.UtcNow)]);
+        var detector = new SwitchableDetector(person);
+        await using var coordinator = CreateCoordinator(locator, detector, clock, fastScanSeconds: 30);
+        MonitoringUiSnapshot? last = null;
+        coordinator.SnapshotChanged += (_, snapshot) => last = snapshot;
+
+        await coordinator.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+        await WaitForAsync(() => coordinator.CurrentCallId is not null);
+        clock.UtcNow = clock.UtcNow.AddSeconds(2);
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var callId = coordinator.CurrentCallId;
+
+        var minimized = call with { IsMinimized = true, CallSignalCount = 0, CandidateType = ViberWindowCandidateType.MainWindow };
+        current = new ViberWindowDiscoveryResult(1, 1, 1, [process], [minimized], [minimized], null, null);
+        detector.Result = new ParticipantDetectionResult(false, []);
+        clock.UtcNow = clock.UtcNow.AddMinutes(5);
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(callId, coordinator.CurrentCallId);
+        Assert.Equal("待核对", Assert.Single(last!.Participants).StatusText);
+
+        current = new ViberWindowDiscoveryResult(1, 1, 1, [process], [call], [call], call, call);
+        detector.Result = person;
+        clock.UtcNow = clock.UtcNow.AddSeconds(2);
+        await coordinator.RetryDetectionAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(callId, coordinator.CurrentCallId);
+        Assert.Equal("在线", Assert.Single(last!.Participants).StatusText);
+    }
+
+    [Fact]
+    public async Task SheetSyncCanRestartAndShutDownWithPendingTimer()
+    {
+        var settings = new AppSettings();
+        settings.SheetSync.Enabled = true;
+        settings.SheetSync.DetailEnabled = true;
+        using var client = new LinkSheetGridClient();
+        var sync = new SheetAttendanceSync(settings, new FakeAttendanceRepository(),
+            client, new FakeLogger(), new FakeClock(), null!);
+        sync.Watch(Guid.NewGuid());
+        sync.Unwatch();
+        sync.Watch(Guid.NewGuid());
+        await sync.PushCallAsync(Guid.NewGuid(), TestContext.Current.CancellationToken);
+        await sync.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await sync.DisposeAsync();
+        Assert.Throws<ObjectDisposedException>(() => sync.Watch(Guid.NewGuid()));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            sync.PushCallAsync(Guid.NewGuid(), TestContext.Current.CancellationToken));
     }
 
     private static MonitoringCoordinator CreateCoordinator(
@@ -341,6 +427,16 @@ public sealed class MonitoringConnectionStateTests
         }
     }
 
+    private sealed class SwitchableDetector(ParticipantDetectionResult result) : IUiAutomationParticipantDetector
+    {
+        public ParticipantDetectionResult Result { get; set; } = result;
+
+        public Task<ParticipantDetectionResult> DetectAsync(
+            ViberWindowCandidate window,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result);
+    }
+
     private sealed class FakeWindowLocator(ViberWindowDiscoveryResult result) : IViberWindowLocator
     {
         public Task<ViberWindowDiscoveryResult> FindAsync(CancellationToken cancellationToken = default) =>
@@ -402,8 +498,20 @@ public sealed class MonitoringConnectionStateTests
         public Task<Guid> StartCallAsync(DateTimeOffset startedAtUtc, string title, string viberWindowIdentity, CancellationToken cancellationToken = default) =>
             Task.FromResult(Guid.NewGuid());
 
-        public Task<ParticipantIdentity> ResolveMemberAsync(ParticipantObservation observation, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ParticipantIdentity(Guid.NewGuid(), observation.RawDisplayName, true));
+        private readonly Dictionary<string, Guid> _members = new(StringComparer.Ordinal);
+
+        public Task<ParticipantIdentity> ResolveMemberAsync(ParticipantObservation observation, CancellationToken cancellationToken = default)
+        {
+            var key = observation.StableUiIdentity ?? observation.RawDisplayName;
+            var isNew = !_members.TryGetValue(key, out var memberId);
+            if (isNew)
+            {
+                memberId = Guid.NewGuid();
+                _members[key] = memberId;
+            }
+
+            return Task.FromResult(new ParticipantIdentity(memberId, observation.RawDisplayName, isNew));
+        }
 
         public Task SaveIntervalAsync(ParticipantPresenceSnapshot participant, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;

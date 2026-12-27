@@ -7,8 +7,10 @@ using ViberAttendance.Core.Sheets;
 
 namespace ViberAttendance.App.Services;
 
-public sealed class ScriptSheetGridClient(AppSettings settings) : ISheetGridClient
+public sealed class ScriptSheetGridClient(AppSettings settings) : ISheetGridClient, IDisposable
 {
+    public void Dispose() => _http.Dispose();
+
     private readonly HttpClient _http = new(new AllowlistedRedirectHandler(
         new SocketsHttpHandler { AllowAutoRedirect = false },
         ["script.google.com", "script.googleusercontent.com"]))
@@ -32,20 +34,42 @@ public sealed class ScriptSheetGridClient(AppSettings settings) : ISheetGridClie
             ScriptSheetProtocol.ReadRows,
             cancellationToken);
 
+    public Task<IReadOnlyDictionary<int, string>> ReadNotesAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        int column,
+        int startRow,
+        int endRow,
+        CancellationToken cancellationToken = default) =>
+        PostAsync(
+            ScriptSheetProtocol.CreateReadNotes(spreadsheetUrl, sheetName, column, startRow, endRow),
+            ScriptSheetProtocol.ReadNotes,
+            cancellationToken);
+
     public Task WriteAsync(
         string spreadsheetUrl,
         string sheetName,
         IReadOnlyList<SheetCell> cells,
         IReadOnlyList<SheetColor> colors,
+        CancellationToken cancellationToken = default) =>
+        WriteLayoutAsync(spreadsheetUrl, sheetName, cells, colors, [], [], cancellationToken);
+
+    public Task WriteLayoutAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        IReadOnlyList<SheetCell> cells,
+        IReadOnlyList<SheetColor> colors,
+        IReadOnlyList<SheetNote> notes,
+        IReadOnlyList<SheetInsert> inserts,
         CancellationToken cancellationToken = default)
     {
-        if (cells.Count == 0 && colors.Count == 0)
+        if (cells.Count == 0 && colors.Count == 0 && notes.Count == 0 && inserts.Count == 0)
         {
             return Task.CompletedTask;
         }
 
         return PostAsync(
-            ScriptSheetProtocol.CreateWrite(spreadsheetUrl, sheetName, cells, colors),
+            ScriptSheetProtocol.CreateWrite(spreadsheetUrl, sheetName, cells, colors, notes, inserts),
             _ => Array.Empty<IReadOnlyList<string>>(),
             cancellationToken);
     }

@@ -165,8 +165,6 @@ public sealed class AdvancedDiagnosticsViewModel : ObservableObject, IDisposable
     public ICommand OpenLogsFolderCommand { get; }
     public ICommand ClearLogsCommand { get; }
 
-    internal Task InitializeAsync() => Task.CompletedTask;
-
     private async Task RunFullDiagnosticAsync()
     {
         try
@@ -226,7 +224,7 @@ public sealed class AdvancedDiagnosticsViewModel : ObservableObject, IDisposable
         DetectionTimeText = report.FinishedAtUtc.ToLocalTime()
             .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture);
         DetectionDurationText = $"{report.TotalDuration.TotalMilliseconds:0} ms";
-        SelectedProcessText = report.DetectedProcesses.FirstOrDefault()?.DisplayLabel ?? "—";
+        SelectedProcessText = report.DetectedProcesses.Count == 0 ? "—" : report.DetectedProcesses[0].DisplayLabel;
         SelectedWindowText = report.SelectedWindow is null
             ? "—"
             : $"0x{report.SelectedWindow.Hwnd:X} · {report.SelectedWindow.ClassName} · {report.SelectedWindow.Title}";

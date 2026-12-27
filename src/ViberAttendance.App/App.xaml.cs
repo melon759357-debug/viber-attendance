@@ -11,7 +11,7 @@ using ViberAttendance.UIAutomation;
 
 namespace ViberAttendance.App;
 
-public partial class App : Application
+public sealed partial class App : Application, IDisposable
 {
     private const string SingleInstanceName = @"Local\ViberAttendance.SingleInstance";
 
@@ -203,13 +203,17 @@ public partial class App : Application
             }
         }
 
+        Dispose();
+        base.OnExit(e);
+    }
+
+    public void Dispose()
+    {
         if (_singleInstance is not null)
         {
             _singleInstance.ReleaseMutex();
             _singleInstance.Dispose();
             _singleInstance = null;
         }
-
-        base.OnExit(e);
     }
 }

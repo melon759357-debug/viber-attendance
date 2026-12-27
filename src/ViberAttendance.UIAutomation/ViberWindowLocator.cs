@@ -27,6 +27,7 @@ public sealed class ViberWindowLocator(
     ];
 
     private readonly object _scanStateGate = new();
+    private readonly StaSingleFlight<ViberWindowDiscoveryResult> _finds = new(TimeSpan.FromSeconds(45));
     private Dictionary<long, WindowInspectionSnapshot> _lastSnapshots = [];
     private IReadOnlyDictionary<long, string> _lastLayouts = new Dictionary<long, string>();
     private long? _lastCallWindowHwnd;
@@ -42,7 +43,7 @@ public sealed class ViberWindowLocator(
     public async Task<ViberWindowDiscoveryResult> FindAsync(CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
-        var discovery = await StaTaskRunner.RunAsync(() => FindCore(cancellationToken)).ConfigureAwait(false);
+        var discovery = await _finds.RunAsync(() => FindCore(cancellationToken), cancellationToken).ConfigureAwait(false);
         stopwatch.Stop();
         discovery = discovery with
         {
@@ -256,7 +257,7 @@ public sealed class ViberWindowLocator(
 
     private static bool SameLayouts(
         IReadOnlyDictionary<long, string> previous,
-        IReadOnlyDictionary<long, string> current) =>
+        Dictionary<long, string> current) =>
         previous.Count == current.Count &&
         current.All(pair => previous.TryGetValue(pair.Key, out var layout) && layout == pair.Value);
 
@@ -291,8 +292,8 @@ public sealed class ViberWindowLocator(
         if (canProbeUia)
         {
             var iconic = NativeMethods.IsIconic(windowHandle);
-            var (maxNodes, maxDepth) = isVisible && !iconic
-                ? (Math.Max(settings.WindowDiscoveryUiaMaxNodes, 1_200), 16)
+            var (maxNodes, maxDepth) = isVisible || iconic
+                ? (Math.Max(settings.WindowDiscoveryUiaMaxNodes, 1_200), 18)
                 : (Math.Min(settings.WindowDiscoveryUiaMaxNodes, 80), 4);
             uia = ProbeUiAutomation(
                 windowHandle,
@@ -443,7 +444,7 @@ public sealed class ViberWindowLocator(
         HashSet<string> mainSignals,
         HashSet<string> callSignals)
     {
-        string searchableText;
+        string searchableText, name, controlType;
         string automationId;
         string className;
         try
@@ -451,11 +452,12 @@ public sealed class ViberWindowLocator(
             var current = element.Current;
             automationId = Safe(() => current.AutomationId, string.Empty);
             className = Safe(() => current.ClassName, string.Empty);
-            searchableText = string.Join(' ',
-                Safe(() => current.Name, string.Empty),
+            name = Safe(() => current.Name, string.Empty);
+            controlType = Safe(() => current.ControlType.ProgrammaticName, string.Empty);
+            searchableText = string.Join(' ', name,
                 automationId,
                 className,
-                Safe(() => current.ControlType.ProgrammaticName, string.Empty));
+                controlType);
         }
         catch (ElementNotAvailableException)
         {
@@ -482,7 +484,8 @@ public sealed class ViberWindowLocator(
             }
         }
 
-        return CallParticipantNames.IsCallSurface(automationId, className);
+        return CallParticipantNames.IsCallSurface(automationId, className) ||
+            CallParticipantNames.TryReadNameNode(automationId, name, controlType == ControlType.Text.ProgrammaticName, out _, out _);
     }
 
     private static T Safe<T>(Func<T> action, T fallback)

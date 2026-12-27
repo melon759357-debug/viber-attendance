@@ -6,9 +6,19 @@ using ViberAttendance.Core.Sheets;
 
 namespace ViberAttendance.App.Services;
 
-public sealed class LinkSheetGridClient : ISheetGridClient
+public sealed class LinkSheetGridClient : ISheetGridClient, IDisposable
 {
-    private readonly HttpClient _http = new()
+    public void Dispose() => _http.Dispose();
+
+    public static readonly string[] GoogleHosts =
+    [
+        "docs.google.com",
+        "sheets.googleapis.com"
+    ];
+
+    private readonly HttpClient _http = new(new AllowlistedRedirectHandler(
+        new SocketsHttpHandler { AllowAutoRedirect = false },
+        GoogleHosts))
     {
         Timeout = TimeSpan.FromSeconds(60)
     };

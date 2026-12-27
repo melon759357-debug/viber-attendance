@@ -35,6 +35,10 @@ public sealed class SheetSyncSettings : INotifyPropertyChanged
     public List<CustomNumber> CustomNumbers { get; set; } = [];
     public int StartRow { get; set; } = 2;
     public int EndRow { get; set; } = 12;
+    public List<int> LastTimeExportRows { get; set; } = [];
+    public List<string> RegisteredTimeCallIds { get; set; } = [];
+    public List<string> LastTimeExportCallIds { get; set; } = [];
+    public List<TimeCellSnapshot> LastTimeExportCells { get; set; } = [];
     public string ActiveSchemeName { get; set; } = "默认";
     public List<TimeMarkScheme> Schemes { get; set; } = [TimeMarkScheme.CreateDefault()];
 
@@ -61,6 +65,12 @@ public sealed class SheetSyncSettings : INotifyPropertyChanged
         TimeCodeColumn = NormalizeColumn(TimeCodeColumn, "C");
         NoteColumn = NormalizeColumn(NoteColumn, "C");
         CustomNumbers = CustomNumberDirectory.Normalize(CustomNumbers);
+        LastTimeExportRows ??= [];
+        LastTimeExportRows = LastTimeExportRows.Where(row => row > 0).Distinct().ToList();
+        RegisteredTimeCallIds = DistinctCallIds(RegisteredTimeCallIds);
+        LastTimeExportCallIds = DistinctCallIds(LastTimeExportCallIds);
+        LastTimeExportCells ??= [];
+        LastTimeExportCells = LastTimeExportCells.Where(cell => cell.Row > 0).ToList();
         StartRow = Math.Clamp(StartRow, 1, 5_000);
         EndRow = Math.Clamp(EndRow, StartRow, 5_000);
         Schemes ??= [];
@@ -104,6 +114,13 @@ public sealed class SheetSyncSettings : INotifyPropertyChanged
             }
         }
     }
+
+    private static List<string> DistinctCallIds(List<string>? values) =>
+        (values ?? [])
+            .Select(value => Guid.TryParse(value, out var id) ? id.ToString("D") : string.Empty)
+            .Where(value => value.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private static string NormalizeColumn(string value, string fallback)
     {
@@ -207,6 +224,7 @@ public sealed class CustomNumber
 {
     public string Name { get; set; } = string.Empty;
     public string Code { get; set; } = string.Empty;
+    public string Identity { get; set; } = string.Empty;
 }
 
 public sealed class TimeMarkTier
@@ -218,6 +236,11 @@ public sealed class TimeMarkTier
 
 public static class SheetColumns
 {
+    public static int ParseRequired(string text) =>
+        TryParse(text, out var index)
+            ? index
+            : throw new InvalidOperationException("表格列设置无效，请填写 A 到 ZZ 之间的列名。");
+
     public static bool TryParse(string text, out int index)
     {
         index = 0;

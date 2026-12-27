@@ -20,7 +20,7 @@
                         <CheckBox Margin="0,0,0,16" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding Settings.SheetSync.DetailEnabled}" Content="写入实时表格" />
                         <TextBlock Margin="0,0,0,7" FontWeight="SemiBold" Text="写入间隔（秒）" />
                         <TextBox Margin="0,0,0,6" Text="{Binding Settings.SheetSync.IntervalSeconds, UpdateSourceTrigger=PropertyChanged}" />
-                        <TextBlock Margin="0,0,0,14" Style="{StaticResource CaptionTextStyle}" Text="这个间隔和有人上线或下线时，只写实时表格。最终表格在点击登记时写入。勾选导出自定义号码后，改号码只补最终表格里已有的人的号码。" />
+                        <TextBlock Margin="0,0,0,14" Style="{StaticResource CaptionTextStyle}" Text="这个间隔和有人上线或下线时，只写实时表格。新人写在指定姓名列最后一条数据的下一行，跳过中间空行，其他列不影响位置。已有人员在原行更新。最终表格在点击登记时写入。勾选导出自定义号码后，改号码只补最终表格里已有的人的号码。" />
                         <TextBlock Margin="0,0,0,7" FontWeight="SemiBold" Text="表格链接" />
                         <TextBox Margin="0,0,0,12" Text="{Binding Settings.SheetSync.DetailSpreadsheetUrl, UpdateSourceTrigger=PropertyChanged}" />
                         <TextBlock Margin="0,0,0,7" FontWeight="SemiBold" Text="工作表名称" />
@@ -60,12 +60,15 @@
                 <views:SheetWriteMethodView Margin="0,0,0,16" />
 
                 <StackPanel>
-                    <Button MinWidth="126" HorizontalAlignment="Left" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding SaveCommand}">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Width="16" Height="16" Data="{StaticResource SaveIconGeometry}" Stretch="Uniform" Stroke="White" StrokeThickness="1.5" />
-                            <TextBlock Margin="8,0,0,0" Foreground="White" Text="保存" />
-                        </StackPanel>
-                    </Button>
+                    <WrapPanel>
+                        <Button MinWidth="126" Margin="0,0,8,0" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding SaveCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Width="16" Height="16" Data="{StaticResource SaveIconGeometry}" Stretch="Uniform" Stroke="White" StrokeThickness="1.5" />
+                                <TextBlock Margin="8,0,0,0" Foreground="White" Text="保存" />
+                            </StackPanel>
+                        </Button>
+                        <Button MinWidth="126" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding OpenDetailSheetCommand}" Content="打开表格" />
+                    </WrapPanel>
                     <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Style="{StaticResource CaptionTextStyle}" Text="{Binding StatusMessage}" />
                 </StackPanel>
             </StackPanel>

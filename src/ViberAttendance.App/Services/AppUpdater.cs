@@ -239,21 +239,19 @@ public static class AppUpdater
 
     private static void ScheduleReplace(int processId, string newPath, string targetPath)
     {
-        var scriptPath = Path.Combine(Path.GetTempPath(), $"viber-update-{processId}.ps1");
         var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(newPath + "\n" + targetPath));
-        File.WriteAllText(scriptPath, """
-            param([int]$ProcessId, [string]$Payload)
-            $parts = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload)) -split "`n", 2
-            Wait-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        var script = $$"""
+            $parts = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{payload}}')) -split "`n", 2
+            Wait-Process -Id {{processId}} -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 500
             Move-Item -LiteralPath $parts[0] -Destination $parts[1] -Force
             Start-Process -FilePath $parts[1]
-            Remove-Item -LiteralPath $PSCommandPath -Force
-            """, Encoding.ASCII);
+            """;
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
         Process.Start(new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -ProcessId {processId} -Payload {payload}",
+            Arguments = "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded,
             UseShellExecute = false,
             CreateNoWindow = true
         });

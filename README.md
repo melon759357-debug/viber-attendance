@@ -1,6 +1,6 @@
 # Viber 在线记录
 
-面向 Windows 10/11 的本地 .NET 8 WPF 桌面软件，用于自动记录 Viber 通话参与者的上线时间、下线时间、本段在线时长和累计在线时长。
+面向 Windows 10/11 的本地 .NET 10 WPF 桌面软件，用于自动记录 Viber 通话参与者的上线时间、下线时间、本段在线时长和累计在线时长。
 
 ## 直接运行
 
@@ -45,7 +45,7 @@ release-call-names\Viber在线记录.exe
 ```powershell
 dotnet restore .\ViberAttendance.sln
 dotnet build .\ViberAttendance.sln --configuration Release --no-restore -warnaserror
-dotnet test .\ViberAttendance.sln --configuration Release --no-build --no-restore
+dotnet test --solution .\ViberAttendance.sln --configuration Release --no-build
 ```
 
 发布自包含单文件 EXE：

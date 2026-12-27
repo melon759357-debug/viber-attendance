@@ -19,6 +19,19 @@ public static partial class LinkSheetProtocol
         return match.Success;
     }
 
+    /// <summary>只打开按表格 ID 重新拼出的谷歌表格地址，不把用户填的原文交给系统打开。</summary>
+    public static bool TryGetOpenAddress(string? url, out string address)
+    {
+        address = string.Empty;
+        if (string.IsNullOrWhiteSpace(url) || !TryParseSpreadsheetId(url, out var spreadsheetId))
+        {
+            return false;
+        }
+
+        address = $"https://docs.google.com/spreadsheets/d/{spreadsheetId}/edit";
+        return true;
+    }
+
     public static string ReadAddress(string spreadsheetId, string sheetName)
     {
         var address = string.Create(

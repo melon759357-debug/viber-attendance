@@ -98,7 +98,8 @@ internal sealed class ViberWindowEvaluator(int minimumWidth, int minimumHeight)
 
         var callWindow = candidates
             .Where(window => window.CandidateType == ViberWindowCandidateType.CallWindow)
-            .OrderByDescending(window => window.CallSignalCount)
+            .OrderByDescending(window => !window.IsMinimized)
+            .ThenByDescending(window => window.CallSignalCount)
             .ThenByDescending(window => window.Score)
             .FirstOrDefault();
 
@@ -178,8 +179,8 @@ internal sealed class ViberWindowEvaluator(int minimumWidth, int minimumHeight)
             snapshot.UiaName,
             snapshot.UiaClassName);
 
-        if (ContainsAny(combinedText, NotificationTokens) ||
-            (snapshot.HasOwner && snapshot.Bounds.Width < 300 && snapshot.Bounds.Height < 200))
+        if (!snapshot.HasCallSurface && (ContainsAny(combinedText, NotificationTokens) ||
+            (snapshot.HasOwner && snapshot.Bounds.Width < 300 && snapshot.Bounds.Height < 200)))
         {
             return ViberWindowCandidateType.NotificationWindow;
         }

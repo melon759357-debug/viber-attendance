@@ -22,7 +22,30 @@ public static partial class ScriptSheetProtocol
             if (body.action === "read") {
               return respond_({ ok: true, rows: readRows_(sheet, body.endColumn) });
             }
+            if (body.action === "readNotes") {
+              var noteColumn = (Number(body.column) || 0) + 1;
+              var noteStart = Math.max(1, Number(body.startRow) || 1);
+              var noteEnd = Math.max(noteStart, Number(body.endRow) || noteStart);
+              var noteValues = sheet.getRange(noteStart, noteColumn, noteEnd - noteStart + 1, 1).getNotes();
+              var noteRows = [];
+              for (var noteIndex = 0; noteIndex < noteValues.length; noteIndex++) {
+                var noteText = noteValues[noteIndex][0] ? String(noteValues[noteIndex][0]) : "";
+                if (noteText) {
+                  noteRows.push({ row: noteStart + noteIndex, text: noteText });
+                }
+              }
+              return respond_({ ok: true, notes: noteRows });
+            }
             if (body.action === "write") {
+              var inserts = body.inserts || [];
+              inserts.sort(function (left, right) { return right.beforeRow - left.beforeRow; });
+              for (var k = 0; k < inserts.length; k++) {
+                var count = Number(inserts[k].count) || 0;
+                var beforeRow = Number(inserts[k].beforeRow) || 0;
+                if (count > 0 && beforeRow > 0) {
+                  sheet.insertRows(beforeRow, count);
+                }
+              }
               var cells = body.cells || [];
               for (var i = 0; i < cells.length; i++) {
                 var value = asPlainText_(cells[i].value);
@@ -37,6 +60,10 @@ public static partial class ScriptSheetProtocol
                   continue;
                 }
                 sheet.getRange(colors[j].row, colors[j].column + 1).setBackground(hex);
+              }
+              var notes = body.notes || [];
+              for (var n = 0; n < notes.length; n++) {
+                sheet.getRange(notes[n].row, notes[n].column + 1).setNote(String(notes[n].text || ""));
               }
               return respond_({ ok: true });
             }
@@ -75,6 +102,48 @@ public static partial class ScriptSheetProtocol
         }
         """;
 
+    public static string CreateReadNotes(
+        string spreadsheetUrl,
+        string sheetName,
+        int column,
+        int startRow,
+        int endRow) =>
+        JsonSerializer.Serialize(new
+        {
+            action = "readNotes",
+            spreadsheetUrl,
+            sheetName,
+            column,
+            startRow,
+            endRow
+        });
+
+    public static IReadOnlyDictionary<int, string> ReadNotes(string body)
+    {
+        using var document = Open(body);
+        var notes = new Dictionary<int, string>();
+        if (!document.RootElement.TryGetProperty("notes", out var items) || items.ValueKind != JsonValueKind.Array)
+        {
+            return notes;
+        }
+
+        foreach (var item in items.EnumerateArray())
+        {
+            if (!item.TryGetProperty("row", out var rowValue) || !rowValue.TryGetInt32(out var row))
+            {
+                continue;
+            }
+
+            var text = item.TryGetProperty("text", out var textValue) ? textValue.GetString() : string.Empty;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                notes[row] = text;
+            }
+        }
+
+        return notes;
+    }
+
     public static string CreateRead(string spreadsheetUrl, string sheetName, int columnCount = 26) =>
         JsonSerializer.Serialize(new
         {
@@ -88,14 +157,18 @@ public static partial class ScriptSheetProtocol
         string spreadsheetUrl,
         string sheetName,
         IReadOnlyList<SheetCell> cells,
-        IReadOnlyList<SheetColor> colors) =>
+        IReadOnlyList<SheetColor> colors,
+        IReadOnlyList<SheetNote>? notes = null,
+        IReadOnlyList<SheetInsert>? inserts = null) =>
         JsonSerializer.Serialize(new
         {
             action = "write",
             spreadsheetUrl,
             sheetName,
             cells = cells.Select(cell => new { row = cell.Row, column = cell.Column, value = AsPlainText(cell.Value) }),
-            colors = colors.Select(color => new { row = color.Row, column = color.Column, hex = color.Hex })
+            colors = colors.Select(color => new { row = color.Row, column = color.Column, hex = color.Hex }),
+            notes = (notes ?? []).Select(note => new { row = note.Row, column = note.Column, text = note.Text }),
+            inserts = (inserts ?? []).Select(insert => new { beforeRow = insert.BeforeRow, count = insert.Count })
         });
 
     public static bool IsScriptExecUrl(string? url)

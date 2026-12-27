@@ -47,7 +47,7 @@ public static class SheetSetupTransfer
                 Schemes = settings.Schemes.Select(CopyScheme).ToList()
             },
             CustomNumbers = settings.CustomNumbers
-                .Select(item => new CustomNumber { Name = item.Name, Code = item.Code })
+                .Select(item => new CustomNumber { Name = item.Name, Code = item.Code, Identity = item.Identity })
                 .ToList()
         };
         return JsonSerializer.Serialize(document, Json);
@@ -100,7 +100,12 @@ public static class SheetSetupTransfer
         settings.ActiveSchemeName = document.Final.ActiveSchemeName ?? string.Empty;
         settings.Schemes = (document.Final.Schemes ?? []).Select(CopyScheme).ToList();
         settings.CustomNumbers = (document.CustomNumbers ?? [])
-            .Select(item => new CustomNumber { Name = item.Name ?? string.Empty, Code = item.Code ?? string.Empty })
+            .Select(item => new CustomNumber
+            {
+                Name = item.Name ?? string.Empty,
+                Code = item.Code ?? string.Empty,
+                Identity = item.Identity ?? string.Empty
+            })
             .ToList();
 
         settings.DetailSpreadsheetUrl = detailUrl;

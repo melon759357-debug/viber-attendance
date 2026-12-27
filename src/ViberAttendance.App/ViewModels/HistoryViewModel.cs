@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 using System.Windows.Input;
 using ViberAttendance.App.Commands;
 using ViberAttendance.App.Services;
@@ -47,7 +48,9 @@ public sealed class HistoryViewModel : ObservableObject
         WriteIndented = true
     };
     private readonly Dictionary<Guid, string> _participantSearchIndex = [];
-    private readonly Dictionary<Guid, string[]> _participantNames = [];
+    private readonly Dictionary<Guid, (string Name, string? Identity)[]> _participantKeys = [];
+    private string _liveStatusMessage = "选择一场通话。";
+    private int _copyNotice;
     private CallHistoryRowViewModel? _selectedRecord;
     private HistoryIntervalRowViewModel? _selectedInterval;
     private string _statusMessage = "选择一场通话。";
@@ -83,6 +86,7 @@ public sealed class HistoryViewModel : ObservableObject
         ImportArchiveCommand = new AsyncRelayCommand(ImportArchiveAsync);
         ClearCommand = new AsyncRelayCommand(ClearAsync);
         WriteSheetCommand = new AsyncRelayCommand(WriteSheetAsync);
+        RegisterHistoryCommand = new AsyncRelayCommand(RegisterHistoryAsync);
     }
 
     public ObservableCollection<CallHistoryRowViewModel> Records { get; } = [];
@@ -149,7 +153,50 @@ public sealed class HistoryViewModel : ObservableObject
     public string StatusMessage
     {
         get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
+        private set
+        {
+            if (value != "已复制")
+            {
+                _liveStatusMessage = value;
+                if (_copyNotice > 0)
+                {
+                    _copyNotice = 0;
+                }
+            }
+
+            SetProperty(ref _statusMessage, value);
+        }
+    }
+
+    public void ShowCopied()
+    {
+        var notice = ++_copyNotice;
+        StatusMessage = "已复制";
+        _ = RestoreCopiedStatusAsync(notice);
+    }
+
+    private async Task RestoreCopiedStatusAsync(int notice)
+    {
+        await Task.Delay(1500).ConfigureAwait(false);
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            await dispatcher.InvokeAsync(() => FinishCopiedStatus(notice));
+            return;
+        }
+
+        FinishCopiedStatus(notice);
+    }
+
+    private void FinishCopiedStatus(int notice)
+    {
+        if (notice != _copyNotice)
+        {
+            return;
+        }
+
+        _copyNotice = 0;
+        StatusMessage = _liveStatusMessage;
     }
 
     public ICommand RefreshCommand { get; }
@@ -161,13 +208,14 @@ public sealed class HistoryViewModel : ObservableObject
     public ICommand ImportArchiveCommand { get; }
     public ICommand ClearCommand { get; }
     public ICommand WriteSheetCommand { get; }
+    public ICommand RegisterHistoryCommand { get; }
 
     internal async Task RefreshAsync()
     {
         var records = await _repository.GetCallsAsync().ConfigureAwait(true);
         Records.Clear();
         _participantSearchIndex.Clear();
-        _participantNames.Clear();
+        _participantKeys.Clear();
         foreach (var record in records)
         {
             var row = new CallHistoryRowViewModel(
@@ -183,24 +231,18 @@ public sealed class HistoryViewModel : ObservableObject
             Records.Add(row);
 
             var intervals = await _repository.GetCallIntervalsAsync(record.CallId).ConfigureAwait(true);
-            var names = intervals
-                .SelectMany(interval => new[] { interval.DisplayName, interval.StableUiIdentity })
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Select(value => value!)
-                .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            var people = intervals
+                .Select(interval => (interval.DisplayName, interval.StableUiIdentity))
                 .ToArray();
-            _participantNames[record.CallId] = names;
-            _participantSearchIndex[record.CallId] = SearchTextFor(names);
+            _participantKeys[record.CallId] = people;
+            _participantSearchIndex[record.CallId] = SearchTextFor(people);
         }
 
         _forceDetailLoad = true;
         ApplyFilter();
         _forceDetailLoad = false;
         await _detailLoad.ConfigureAwait(true);
-        if (Records.Count == 0)
-        {
-            StatusMessage = "暂无历史记录。";
-        }
+        StatusMessage = Records.Count == 0 ? "暂无历史记录。" : "已刷新。";
     }
 
     private void ApplyFilter()
@@ -272,7 +314,7 @@ public sealed class HistoryViewModel : ObservableObject
 
     internal void RefreshMatchedNumbers()
     {
-        foreach (var pair in _participantNames)
+        foreach (var pair in _participantKeys)
         {
             _participantSearchIndex[pair.Key] = SearchTextFor(pair.Value);
         }
@@ -281,12 +323,17 @@ public sealed class HistoryViewModel : ObservableObject
         ScheduleDetailLoad();
     }
 
-    private string SearchTextFor(IEnumerable<string> names)
+    private string SearchTextFor(IEnumerable<(string Name, string? Identity)> people)
     {
         var codes = CustomNumberDirectory.Index(_settings.SheetSync.CustomNumbers);
         return string.Join(
             ' ',
-            names.SelectMany(name => new[] { name, CustomNumberDirectory.Find(codes, name) })
+            people.SelectMany(person => new[]
+                {
+                    person.Name,
+                    person.Identity,
+                    CustomNumberDirectory.Find(codes, person.Name, person.Identity)
+                })
                 .Where(value => !string.IsNullOrWhiteSpace(value))
                 .Distinct(StringComparer.CurrentCultureIgnoreCase));
     }
@@ -326,7 +373,7 @@ public sealed class HistoryViewModel : ObservableObject
                 row.OfflineAtUtc?.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture) ?? "—",
                 FormatDuration(row.Duration),
                 UserFacingStatuses.DescribeIntervalStatus(row.Status, row.OfflineAtUtc is not null),
-                CustomNumberDirectory.Find(codes, row.DisplayName)));
+                CustomNumberDirectory.Find(codes, row.DisplayName, row.StableUiIdentity)));
         }
 
         HasDetails = Details.Count > 0;
@@ -429,6 +476,18 @@ public sealed class HistoryViewModel : ObservableObject
         {
             StatusMessage = exception.Message;
         }
+    }
+
+    private async Task RegisterHistoryAsync()
+    {
+        if (SelectedRecord is null)
+        {
+            StatusMessage = "请先选择一场记录。";
+            return;
+        }
+
+        StatusMessage = "正在登记…";
+        StatusMessage = await _sheetSync.RegisterTimeAsync([SelectedRecord.CallId]).ConfigureAwait(true);
     }
 
     private async Task WriteSheetAsync()

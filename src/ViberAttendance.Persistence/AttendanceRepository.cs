@@ -48,24 +48,57 @@ public sealed class AttendanceRepository(AppSettings settings) : IAttendanceRepo
         await using var connection = _connectionFactory.Create();
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+        var uia = observation.StableUiIdentity?.Trim() ?? string.Empty;
+        Guid? matchedId = null;
+        string matchedDisplay = string.Empty;
+        string matchedUia = string.Empty;
         await using (var find = connection.CreateCommand())
         {
+            // 同名但内部编号不同的是另一个人；没有编号的旧记录按名字认。
             find.CommandText = """
-                SELECT id, display_name
+                SELECT id, display_name, COALESCE(uia_identity, '')
                 FROM members
                 WHERE ($uia <> '' AND uia_identity = $uia)
-                   OR normalized_name = $normalized
-                ORDER BY CASE WHEN uia_identity = $uia THEN 0 ELSE 1 END
+                   OR (normalized_name = $normalized
+                       AND ($uia = '' OR COALESCE(uia_identity, '') = ''))
+                ORDER BY CASE WHEN $uia <> '' AND uia_identity = $uia THEN 0 ELSE 1 END, created_at
                 LIMIT 1;
                 """;
-            find.Parameters.AddWithValue("$uia", observation.StableUiIdentity ?? string.Empty);
+            find.Parameters.AddWithValue("$uia", uia);
             find.Parameters.AddWithValue("$normalized", normalizedName);
             await using var reader = await find.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                var memberId = Guid.Parse(reader.GetString(0));
-                return new ParticipantIdentity(memberId, displayName, false);
+                matchedId = Guid.Parse(reader.GetString(0));
+                matchedDisplay = reader.GetString(1);
+                matchedUia = reader.GetString(2);
             }
+        }
+
+        if (matchedId is Guid memberId)
+        {
+            var nextUia = uia.Length > 0 ? uia : matchedUia;
+            if (!string.Equals(matchedDisplay, displayName, StringComparison.Ordinal) ||
+                !string.Equals(matchedUia, nextUia, StringComparison.Ordinal))
+            {
+                await using var refresh = connection.CreateCommand();
+                refresh.CommandText = """
+                    UPDATE members
+                    SET display_name = $display,
+                        normalized_name = $normalized,
+                        uia_identity = NULLIF($uia, ''),
+                        updated_at = $now
+                    WHERE id = $id;
+                    """;
+                refresh.Parameters.AddWithValue("$display", displayName);
+                refresh.Parameters.AddWithValue("$normalized", normalizedName);
+                refresh.Parameters.AddWithValue("$uia", nextUia);
+                refresh.Parameters.AddWithValue("$now", Format(observation.ObservedAtUtc));
+                refresh.Parameters.AddWithValue("$id", memberId.ToString("D"));
+                await refresh.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return new ParticipantIdentity(memberId, displayName, false);
         }
 
         var id = Guid.NewGuid();

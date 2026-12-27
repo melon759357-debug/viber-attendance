@@ -57,7 +57,8 @@ public sealed record ParticipantPresenceSnapshot(
     TimeSpan TotalDuration,
     DetectionSource StartSource,
     double StartConfidence,
-    string? StableUiIdentity = null);
+    string? StableUiIdentity = null,
+    bool IsUnverified = false);
 
 public sealed record PresenceTrackingUpdate(
     IReadOnlyList<ParticipantPresenceSnapshot> Participants,

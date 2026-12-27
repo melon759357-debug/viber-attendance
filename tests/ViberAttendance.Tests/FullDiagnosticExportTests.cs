@@ -7,14 +7,15 @@ namespace ViberAttendance.Tests;
 
 public sealed class FullDiagnosticExportTests
 {
-    [Fact]
-    public void FullDiagnosticReport_SerializesRequiredSections()
+    private static readonly JsonSerializerOptions Options = new()
     {
-        var options = new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            Converters = { new JsonStringEnumConverter() }
-        };
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    [Fact]
+    public void FullDiagnosticReportSerializesRequiredSections()
+    {
         var report = new FullDiagnosticReport(
             DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow,
@@ -36,7 +37,7 @@ public sealed class FullDiagnosticExportTests
             "建议局部 OCR",
             null);
 
-        var json = JsonSerializer.Serialize(report, options);
+        var json = JsonSerializer.Serialize(report, Options);
         Assert.Contains("detectedProcesses", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("detectedWindows", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("finalConnectionState", json, StringComparison.OrdinalIgnoreCase);

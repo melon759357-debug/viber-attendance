@@ -8,7 +8,6 @@ public partial class MainWindow : Window
 {
     private readonly HistoryViewModel _historyViewModel;
     private readonly SettingsViewModel _settingsViewModel;
-    private readonly AdvancedDiagnosticsViewModel _advancedDiagnosticsViewModel;
 
     public MainWindow(
         MainViewModel mainViewModel,
@@ -20,7 +19,6 @@ public partial class MainWindow : Window
         DataContext = mainViewModel;
         _historyViewModel = historyViewModel;
         _settingsViewModel = settingsViewModel;
-        _advancedDiagnosticsViewModel = advancedDiagnosticsViewModel;
         SheetSetupPanel.DataContext = settingsViewModel;
         HistoryTab.DataContext = historyViewModel;
         CustomNumbersTab.DataContext = settingsViewModel;
@@ -69,12 +67,11 @@ public partial class MainWindow : Window
         _historyViewModel.RefreshMatchedNumbers();
     }
 
-    private async void OnAdvancedDiagnosticsUnlocked(object? sender, EventArgs e)
+    private void OnAdvancedDiagnosticsUnlocked(object? sender, EventArgs e)
     {
         AdvancedNavButton.Visibility = Visibility.Visible;
         AdvancedTab.Visibility = Visibility.Visible;
         AdvancedNavButton.IsChecked = true;
-        await _advancedDiagnosticsViewModel.InitializeAsync().ConfigureAwait(true);
     }
 
     private async void Navigation_Checked(object sender, RoutedEventArgs e)

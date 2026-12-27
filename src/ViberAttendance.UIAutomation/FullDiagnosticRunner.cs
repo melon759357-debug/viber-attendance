@@ -50,7 +50,7 @@ public sealed class FullDiagnosticRunner(
         // 阶段2：窗口
         ViberWindowDiscoveryResult? discovery = null;
         IReadOnlyList<DiagnosticWindowInfo> detectedWindows = [];
-        IReadOnlyList<DiagnosticWindowInfo> rejectedWindows = [];
+        DiagnosticWindowInfo[] rejectedWindows = [];
         DiagnosticWindowInfo? selectedWindowInfo = null;
         DiagnosticStageResult windowStage;
         try
@@ -67,7 +67,7 @@ public sealed class FullDiagnosticRunner(
                 ? new DiagnosticStageResult(
                     "阶段2：窗口发现",
                     true,
-                    $"顶级窗口 {discovery.TotalTopLevelHandleCount} 个，接受 {discovery.Candidates.Count} 个，拒绝 {rejectedWindows.Count} 个。")
+                    $"顶级窗口 {discovery.TotalTopLevelHandleCount} 个，接受 {discovery.Candidates.Count} 个，拒绝 {rejectedWindows.Length} 个。")
                 : new DiagnosticStageResult(
                     "阶段2：窗口发现",
                     false,

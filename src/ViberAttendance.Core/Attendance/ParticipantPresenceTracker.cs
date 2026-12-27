@@ -40,6 +40,8 @@ public sealed class ParticipantPresenceTracker(
             }
 
             entry.LastSeenAtUtc = now;
+            entry.MissingSinceUtc = null;
+            entry.Held = false;
             entry.Source = observation.Source;
             entry.Confidence = observation.Confidence;
 
@@ -93,7 +95,13 @@ public sealed class ParticipantPresenceTracker(
                 changed.Add(entry);
             }
 
-            if (now - entry.LastSeenAtUtc < offlineConfirmationTime)
+            if (entry.Held || entry.MissingSinceUtc is null)
+            {
+                entry.MissingSinceUtc = entry.Held ? now : entry.LastSeenAtUtc;
+            }
+
+            entry.Held = false;
+            if (now - entry.MissingSinceUtc.Value < offlineConfirmationTime)
             {
                 continue;
             }
@@ -112,14 +120,42 @@ public sealed class ParticipantPresenceTracker(
         return CreateUpdate(now, changed, heartbeats);
     }
 
-    public PresenceTrackingUpdate Stop(DateTimeOffset now)
+    /// <summary>
+    /// 名单暂时读不到（例如 Viber 最小化）。不刷新最后看到的时间，也不判下线。
+    /// 下一次真正读到名单时：还在的人接着原来那一段；不在的人从那时起再等离线时间，
+    /// 下线时间按最后一次真正看到的时间算。
+    /// </summary>
+    public PresenceTrackingUpdate Hold(DateTimeOffset now)
+    {
+        foreach (var entry in _activeEntries.Values)
+        {
+            if (entry.State is MemberPresenceState.Online or MemberPresenceState.CandidateOffline)
+            {
+                entry.Held = true;
+            }
+        }
+
+        return CreateUpdate(now, [], []);
+    }
+
+    public PresenceTrackingUpdate Stop(DateTimeOffset now) =>
+        CloseOpenEntries(now, _ => now);
+
+    public PresenceTrackingUpdate StopAtLastConfirmation(DateTimeOffset now) =>
+        CloseOpenEntries(now, entry =>
+        {
+            var offlineAt = entry.LastSeenAtUtc + offlineConfirmationTime;
+            return offlineAt > now ? now : offlineAt;
+        });
+
+    private PresenceTrackingUpdate CloseOpenEntries(DateTimeOffset now, Func<Entry, DateTimeOffset> offlineAt)
     {
         var changed = new List<Entry>();
         foreach (var entry in _activeEntries.Values)
         {
             if (entry.OnlineAtUtc is not null)
             {
-                CompleteEntry(entry, now);
+                CompleteEntry(entry, offlineAt(entry));
                 changed.Add(entry);
             }
         }
@@ -196,7 +232,8 @@ public sealed class ParticipantPresenceTracker(
             entry.PreviousTotal + currentDuration,
             entry.Source,
             entry.Confidence,
-            entry.StableUiIdentity);
+            entry.StableUiIdentity,
+            entry.Held);
     }
 
     private sealed class Entry
@@ -209,6 +246,8 @@ public sealed class ParticipantPresenceTracker(
         internal DateTimeOffset? OnlineAtUtc { get; set; }
         internal DateTimeOffset LastSeenAtUtc { get; set; }
         internal DateTimeOffset? OfflineAtUtc { get; set; }
+        internal DateTimeOffset? MissingSinceUtc { get; set; }
+        internal bool Held { get; set; }
         internal DateTimeOffset LastPersistedAtUtc { get; set; }
         internal MemberPresenceState State { get; set; }
         internal int ConsecutiveSeenCount { get; set; }

@@ -11,15 +11,28 @@
         </Grid.RowDefinitions>
         <StackPanel>
             <TextBlock Style="{StaticResource PageTitleStyle}" Text="最终" />
-            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="点登记后，把日期、符号、分钟和上下线时间写进时间列" />
+            <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="点登记后写入。上下线时间放在时间列的备注里" />
         </StackPanel>
 
         <Border Grid.Row="1" Margin="0,14,0,0" Padding="16,14" Style="{StaticResource CardStyle}">
             <StackPanel>
                 <WrapPanel>
-                    <Button MinWidth="126" Margin="0,0,8,8" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding RegisterTimeCommand}" Content="登记" />
+                    <Button MinWidth="126" Margin="0,0,8,8" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding RegisterTimeCommand}" Content="登记所选" />
+                    <Button MinWidth="126" Margin="0,0,8,8" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RegisterAllHistoryCommand}" Content="登记全部历史" />
+                    <Button MinWidth="126" Margin="0,0,8,8" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding OpenTimeSheetCommand}" Content="打开表格" />
+                    <Button MinWidth="126" Margin="0,0,8,8" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ClearTimeSheetCommand}" Content="清空表格" />
                     <Button MinWidth="126" Margin="0,0,8,8" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding SaveCommand}" Content="保存" />
                 </WrapPanel>
+                <TextBlock Margin="0,6,0,8" Style="{StaticResource CaptionTextStyle}" Text="勾选下面的记录再点登记所选。也可以一次登记全部历史。同名的人会把分钟加到同一行。清空表格只清掉这次登记写过的格子和备注。" />
+                <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding HistoryChoices}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <CheckBox Margin="0,0,0,6" Content="{Binding Label}" IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
                 <TextBlock Margin="0,6,0,0" Style="{StaticResource CaptionTextStyle}" Text="{Binding StatusMessage}" />
             </StackPanel>
         </Border>
@@ -47,16 +60,12 @@
                                 <TextBox Text="{Binding Settings.SheetSync.StartRow, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
                             <StackPanel Width="200" Margin="0,0,12,10">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="结束行" />
-                                <TextBox Text="{Binding Settings.SheetSync.EndRow, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <StackPanel Width="200" Margin="0,0,12,10">
-                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="号码列" />
+                                <TextBlock Style="{StaticResource FieldLabelStyle}" Text="自定义号码列" />
                                 <TextBox Text="{Binding Settings.SheetSync.TimeCodeColumn, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
                         </WrapPanel>
                         <CheckBox Margin="0,4,0,8" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding Settings.SheetSync.TimeCodeEnabled}" Content="导出自定义号码" />
-                        <TextBlock Style="{StaticResource CaptionTextStyle}" Text="只在起始行到结束行里按姓名更新。点上方的登记才写入，不会按间隔自动写最终表。上线和下线时间写在时间列里。勾选后按左侧栏的名单自动填号码，空格不影响。不勾选号码列就不会导出。" />
+                        <TextBlock Style="{StaticResource CaptionTextStyle}" Text="从起始行往下写，有几个人就占几行。同名、且没有不同内部编号的人，把分钟加到已有格子上。内部编号不同的同名会各写一行。下面如果已经有别的内容，会先插入空行，不覆盖那些内容。点上方的登记才写入，不会按间隔自动写最终表。上线和下线时间写在时间列的备注里，不写进格子文字。勾选后按左侧栏的名单自动填自定义号码，空格不影响。不勾选就不会写自定义号码列。" />
                     </StackPanel>
                 </Border>
 
@@ -115,7 +124,7 @@
                             <Button Margin="0,0,8,8" Content="添加档位" Command="{Binding AddTierCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                             <Button Margin="0,0,8,8" Content="删除最后一档" Command="{Binding RemoveTierCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                         </WrapPanel>
-                        <TextBlock Style="{StaticResource CaptionTextStyle}" Text="日期前面的文字有条件：只有时长达到上面填写的分钟数才加，不到就不加。符号档位是另一套条件。时长写成 120分钟。示例：优秀 11/18 ★ 120分钟 VB 上线 19:01 下线 21:01" />
+                        <TextBlock Style="{StaticResource CaptionTextStyle}" Text="日期前面的文字有条件：只有时长达到上面填写的分钟数才加，不到就不加。符号档位是另一套条件。时长写成 120分钟。格子示例：优秀 11/18 ★ 120分钟 VB。上线和下线时间在这个格子的备注里，例如：上线 19:01 下线 21:01" />
                     </StackPanel>
                 </Border>
 

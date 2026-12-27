@@ -41,7 +41,7 @@ public sealed class MonitoringCoordinator(
     private DateTimeOffset? _lastParticipantListSeenAt;
     private DateTimeOffset? _callSignalLostAt;
     private long? _currentCallWindowHwnd;
-    private IReadOnlyList<ResolvedParticipantObservation> _lastResolved = [];
+    private int _sheetPushQueued;
     private IReadOnlyList<ParticipantPresenceSnapshot> _participants = [];
     private ConnectionState _connectionState = ConnectionState.ViberNotRunning;
     private string _connectionStatus = UserFacingStatuses.ViberNotRunning;
@@ -50,6 +50,12 @@ public sealed class MonitoringCoordinator(
     private bool _loopRunning;
 
     public event EventHandler<MonitoringUiSnapshot>? SnapshotChanged;
+
+    /// <summary>
+    /// 窗口打开后可能先停在聊天页，挂断判断要比个人离线等得久，免得把同一场拆成两场。
+    /// 时长仍按最后一次看到的时间结算。
+    /// </summary>
+    private TimeSpan CallEndGrace => TimeSpan.FromSeconds(Math.Max(settings.OfflineWaitSeconds, 60));
 
     public Guid? CurrentCallId => _currentCallId;
     public ConnectionState ConnectionState => _connectionState;
@@ -161,7 +167,7 @@ public sealed class MonitoringCoordinator(
         foreach (var row in rows)
         {
             builder.Append(EscapeCsv(row.DisplayName)).Append(',')
-                .Append(EscapeCsv(CustomNumberDirectory.Find(codes, row.DisplayName))).Append(',')
+                .Append(EscapeCsv(CustomNumberDirectory.Find(codes, row.DisplayName, row.StableUiIdentity))).Append(',')
                 .Append(EscapeCsv(row.StableUiIdentity ?? string.Empty)).Append(',')
                 .Append(FormatLocalTime(row.OnlineAtUtc)).Append(',')
                 .Append(FormatLocalTime(row.OfflineAtUtc)).Append(',')
@@ -181,32 +187,27 @@ public sealed class MonitoringCoordinator(
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                await DetectOnceAsync(cancellationToken).ConfigureAwait(false);
-                var delay = GetAdaptiveDelay(_connectionState);
                 try
                 {
-                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    await DetectOnceAsync(cancellationToken).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
-                    break;
+                    SetState(ConnectionState.DetectionTemporarilyFailed, "正在重试");
+                    await logger.WriteAsync(
+                        DiagnosticLogLevel.Error,
+                        "monitoring.loop.failed",
+                        "监控循环发生技术错误，将在下一轮重试。",
+                        exception,
+                        CancellationToken.None).ConfigureAwait(false);
                 }
+
+                await Task.Delay(GetAdaptiveDelay(_connectionState), cancellationToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Normal stop.
-        }
-        catch (Exception exception)
-        {
-            await logger.WriteAsync(
-                DiagnosticLogLevel.Error,
-                "monitoring.loop.failed",
-                "监控循环发生技术错误，将在下一轮重试。",
-                exception,
-                CancellationToken.None).ConfigureAwait(false);
-            SetState(ConnectionState.DetectionTemporarilyFailed, "已暂停");
-            PublishSnapshot(clock.UtcNow);
         }
         finally
         {
@@ -224,9 +225,9 @@ public sealed class MonitoringCoordinator(
         }
 
         _isDetecting = true;
-        PublishSnapshot(clock.UtcNow);
         try
         {
+            PublishSnapshot(clock.UtcNow);
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(DetectionTimeout);
             await ScanOnceAsync(timeoutCts.Token).ConfigureAwait(false);
@@ -259,8 +260,8 @@ public sealed class MonitoringCoordinator(
         finally
         {
             _isDetecting = false;
-            PublishSnapshot(clock.UtcNow);
             _scanGate.Release();
+            PublishSnapshot(clock.UtcNow);
         }
     }
 
@@ -332,18 +333,19 @@ public sealed class MonitoringCoordinator(
             }
         }
 
-        if (minimized && _currentCallId is not null && _lastResolved.Count > 0)
+        if (minimized && _currentCallId is not null)
         {
-            await HoldMinimizedAsync(now, cancellationToken).ConfigureAwait(false);
+            await ReadWhileMinimizedAsync(window, now, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         if (!hasCallSignal)
         {
+            windowLocator.RequestFullScan();
             if (_currentCallId is not null && !minimized)
             {
                 _callSignalLostAt ??= now;
-                if (now - _callSignalLostAt.Value >= TimeSpan.FromSeconds(settings.OfflineWaitSeconds))
+                if (now - _callSignalLostAt.Value >= CallEndGrace)
                 {
                     await CompleteCurrentCallAsync("CallEnded", cancellationToken).ConfigureAwait(false);
                 }
@@ -364,12 +366,6 @@ public sealed class MonitoringCoordinator(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            if (minimized && _lastResolved.Count > 0)
-            {
-                await HoldMinimizedAsync(now, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
             windowLocator.RequestFullScan();
             await logger.WriteAsync(
                 DiagnosticLogLevel.Warning,
@@ -387,13 +383,6 @@ public sealed class MonitoringCoordinator(
             windowLocator.RequestFullScan();
         }
 
-        if (minimized && _lastResolved.Count > 0 &&
-            (detection.IsUiAutomationAccessDenied || !detection.IsParticipantListFound || detection.Participants.Count == 0))
-        {
-            await HoldMinimizedAsync(now, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
         if (detection.IsUiAutomationAccessDenied)
         {
             await logger.WriteAsync(
@@ -408,12 +397,6 @@ public sealed class MonitoringCoordinator(
 
         if (!detection.IsParticipantListFound)
         {
-            if (minimized && _lastResolved.Count > 0)
-            {
-                await HoldMinimizedAsync(now, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
             await logger.WriteAsync(
                 DiagnosticLogLevel.Information,
                 "monitoring.participants.missing",
@@ -422,7 +405,7 @@ public sealed class MonitoringCoordinator(
             SetState(ConnectionState.ParticipantPanelNotFound, "正在寻找参与者");
             if (_currentCallId is not null &&
                 _lastParticipantListSeenAt is DateTimeOffset listSeen &&
-                now - listSeen >= TimeSpan.FromSeconds(settings.OfflineWaitSeconds) &&
+                now - listSeen >= CallEndGrace &&
                 discovery.CallWindow is null &&
                 window.CallSignalCount == 0)
             {
@@ -435,12 +418,6 @@ public sealed class MonitoringCoordinator(
 
         if (detection.Participants.Count == 0)
         {
-            if (minimized && _lastResolved.Count > 0)
-            {
-                await HoldMinimizedAsync(now, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
             // 参与者数量为 0 绝不能回退到未连接。
             SetState(ConnectionState.ParticipantReadingFailed, "正在读取参与者");
             PublishSnapshot(now);
@@ -468,8 +445,18 @@ public sealed class MonitoringCoordinator(
             sheetSync?.Watch(_currentCallId.Value);
         }
 
-        var resolved = new List<ResolvedParticipantObservation>(detection.Participants.Count);
-        foreach (var observation in detection.Participants)
+        var resolved = await ResolveAsync(detection.Participants, cancellationToken).ConfigureAwait(false);
+        await ApplyObservationsAsync(resolved, now, cancellationToken).ConfigureAwait(false);
+        SetState(ConnectionState.Monitoring, "正在监控");
+        PublishSnapshot(now);
+    }
+
+    private async Task<IReadOnlyList<ResolvedParticipantObservation>> ResolveAsync(
+        IReadOnlyList<ParticipantObservation> observations,
+        CancellationToken cancellationToken)
+    {
+        var resolved = new List<ResolvedParticipantObservation>(observations.Count);
+        foreach (var observation in observations)
         {
             var identity = await attendanceRepository.ResolveMemberAsync(observation, cancellationToken)
                 .ConfigureAwait(false);
@@ -482,30 +469,48 @@ public sealed class MonitoringCoordinator(
                 observation.StableUiIdentity));
         }
 
-        if (minimized && _lastResolved.Count > 0)
-        {
-            resolved = MinimizedPresence.KeepKnownPeople(_lastResolved, resolved, now).ToList();
-        }
-
-        _lastResolved = resolved;
-        await ApplyObservationsAsync(resolved, now, cancellationToken).ConfigureAwait(false);
-        SetState(
-            ConnectionState.Monitoring,
-            minimized ? "Viber 最小化，名单在重新打开后核对" : "正在监控");
-        PublishSnapshot(now);
+        return resolved;
     }
 
-    private async Task HoldMinimizedAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task ReadWhileMinimizedAsync(
+        ViberWindowCandidate window,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
-        var held = MinimizedPresence.KeepKnownPeople(_lastResolved, [], now);
-        _lastResolved = held;
-        await ApplyObservationsAsync(held, now, cancellationToken).ConfigureAwait(false);
-        SetState(ConnectionState.Monitoring, "Viber 最小化，名单在重新打开后核对");
+        ParticipantDetectionResult? detection;
+        try
+        {
+            detection = await participantDetector.DetectAsync(window, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            detection = null;
+        }
+
+        if (detection is { IsUiAutomationAccessDenied: false, IsParticipantListFound: true, Participants.Count: > 0 })
+        {
+            _lastParticipantListSeenAt = now;
+            var resolved = await ResolveAsync(detection.Participants, cancellationToken).ConfigureAwait(false);
+            await ApplyObservationsAsync(resolved, now, cancellationToken).ConfigureAwait(false);
+            SetState(ConnectionState.Monitoring, "正在监控（Viber 已最小化）");
+        }
+        else if (_tracker is not null)
+        {
+            windowLocator.RequestFullScan();
+            _participants = _tracker.Hold(now).Participants;
+            SetState(ConnectionState.Monitoring, "Viber 最小化后读不到名单，打开 Viber 窗口后自动核对");
+        }
+
         PublishSnapshot(now);
     }
 
     private ViberWindowCandidate? SelectWindow(ViberWindowDiscoveryResult discovery)
     {
+        if (discovery.CallWindow is { IsMinimized: false } active)
+        {
+            return active;
+        }
+
         if (_currentCallWindowHwnd is long callHwnd)
         {
             var remembered = discovery.AllWindows.FirstOrDefault(candidate =>
@@ -530,8 +535,7 @@ public sealed class MonitoringCoordinator(
     }
 
     private static bool HasLiveCallSignal(ViberWindowDiscoveryResult discovery, ViberWindowCandidate window) =>
-        discovery.CallWindow is { IsMinimized: false } ||
-        (!window.IsMinimized && window.CallSignalCount > 0);
+        discovery.CallWindow?.Hwnd == window.Hwnd || window.CallSignalCount > 0;
 
     private async Task ApplyObservationsAsync(
         IReadOnlyList<ResolvedParticipantObservation> resolved,
@@ -549,8 +553,22 @@ public sealed class MonitoringCoordinator(
         if (update.ChangedParticipants.Any(participant =>
                 participant.State is MemberPresenceState.Online or MemberPresenceState.Offline))
         {
-            await PushSheetAsync(_currentCallId.Value, cancellationToken).ConfigureAwait(false);
+            QueueSheetPush(_currentCallId.Value);
         }
+    }
+
+    private void QueueSheetPush(Guid callId)
+    {
+        if (sheetSync is null || Interlocked.Exchange(ref _sheetPushQueued, 1) == 1)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            Interlocked.Exchange(ref _sheetPushQueued, 0);
+            await PushSheetAsync(callId, CancellationToken.None).ConfigureAwait(false);
+        });
     }
 
     private void ApplyTemporaryFailure()
@@ -595,11 +613,12 @@ public sealed class MonitoringCoordinator(
         }
 
         var now = clock.UtcNow;
-        var update = _tracker.Stop(now);
-        await PersistUpdateAsync(update, cancellationToken).ConfigureAwait(false);
-        await attendanceRepository.EndCallAsync(callId, now, reason, cancellationToken).ConfigureAwait(false);
-        await attendanceRepository.FlushAsync(cancellationToken).ConfigureAwait(false);
-        await PushSheetAsync(callId, cancellationToken).ConfigureAwait(false);
+        var update = reason == "ManualStop"
+            ? _tracker.Stop(now)
+            : _tracker.StopAtLastConfirmation(now);
+        await PersistUpdateAsync(update, CancellationToken.None).ConfigureAwait(false);
+        await attendanceRepository.EndCallAsync(callId, now, reason, CancellationToken.None).ConfigureAwait(false);
+        await attendanceRepository.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         sheetSync?.Unwatch();
         _lastCompletedCallId = callId;
         _participants = update.Participants;
@@ -608,7 +627,15 @@ public sealed class MonitoringCoordinator(
         _currentCallStartTime = null;
         _currentCallWindowHwnd = null;
         _callSignalLostAt = null;
-        _lastResolved = [];
+
+        if (reason == "ManualStop")
+        {
+            await PushSheetAsync(callId, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            _ = Task.Run(() => PushSheetAsync(callId, CancellationToken.None), CancellationToken.None);
+        }
     }
 
     private async Task PushSheetAsync(Guid callId, CancellationToken cancellationToken)
@@ -663,10 +690,11 @@ public sealed class MonitoringCoordinator(
     private static ParticipantRowViewModel ToRow(
         ParticipantPresenceSnapshot participant,
         DateTimeOffset now,
-        IReadOnlyDictionary<string, string> codes)
+        CustomNumberIndex codes)
     {
         var stateText = participant.State switch
         {
+            _ when participant.IsUnverified => "待核对",
             MemberPresenceState.Online => "在线",
             MemberPresenceState.Offline => "已离线",
             _ => "确认中"
@@ -695,7 +723,7 @@ public sealed class MonitoringCoordinator(
             FormatDuration(currentDuration),
             FormatDuration(participant.TotalDuration + grown),
             stateText,
-            CustomNumberDirectory.Find(codes, participant.DisplayName));
+            CustomNumberDirectory.Find(codes, participant.DisplayName, participant.StableUiIdentity));
     }
 
     private static string FormatLocalTime(DateTimeOffset? value) =>

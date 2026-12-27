@@ -1,13 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ViberAttendance.ico</ApplicationIcon>
-    <Version>1.1.19</Version>
+    <Version>1.1.24</Version>
     <Product>Viber在线记录</Product>
     <AssemblyTitle>Viber在线记录</AssemblyTitle>
     <AssemblyName>Viber在线记录</AssemblyName>
@@ -18,8 +18,8 @@
     <Resource Include="Assets\ViberAttendance.png" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Google.Apis.Sheets.v4" Version="1.68.0.3624" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+    <PackageReference Include="Google.Apis.Sheets.v4" Version="1.78.0.4330" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ViberAttendance.Core\ViberAttendance.Core.csproj" />

@@ -26,6 +26,17 @@ public sealed class SecurityHardeningTests
     }
 
     [Fact]
+    public void LinkReadsStayOnGoogleHosts()
+    {
+        using var handler = new AllowlistedRedirectHandler(new HttpClientHandler(), LinkSheetGridClient.GoogleHosts);
+        Assert.True(handler.IsAllowed(new Uri("https://docs.google.com/spreadsheets/d/abc/gviz/tq")));
+        Assert.True(handler.IsAllowed(new Uri("https://sheets.googleapis.com/v4/spreadsheets/abc/values:batchUpdate")));
+        Assert.False(handler.IsAllowed(new Uri("https://docs.google.com.evil.example/spreadsheets/d/abc")));
+        Assert.False(handler.IsAllowed(new Uri("http://docs.google.com/spreadsheets/d/abc")));
+        Assert.False(handler.IsAllowed(new Uri("https://evil.example/payload")));
+    }
+
+    [Fact]
     public void UpdateDownloadRejectsAForeignHost()
     {
         var chosen = AppRelease.ChooseDownload(
@@ -51,10 +62,10 @@ public sealed class SecurityHardeningTests
             await logger.WriteAsync(
                 DiagnosticLogLevel.Warning,
                 "sheet.failed",
-                "open https://docs.google.com/spreadsheets/d/abc/edit \"private_key\":\"secret-key-material\"");
+                "open https://docs.google.com/spreadsheets/d/abc/edit \"private_key\":\"secret-key-material\"", cancellationToken: TestContext.Current.CancellationToken);
             logger.Dispose();
 
-            var text = await File.ReadAllTextAsync(Directory.GetFiles(paths.LogsFolder).Single());
+            var text = await File.ReadAllTextAsync(Directory.GetFiles(paths.LogsFolder).Single(), cancellationToken: TestContext.Current.CancellationToken);
             Assert.DoesNotContain("docs.google.com", text, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("secret-key-material", text, StringComparison.Ordinal);
             Assert.Contains("redacted-url", text, StringComparison.Ordinal);

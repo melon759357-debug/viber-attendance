@@ -13,13 +13,13 @@ public sealed class SettingsStoreTests
         {
             var paths = ApplicationPaths.ForRoot(root);
             var store = new JsonSettingsStore(paths);
-            var settings = await store.LoadAsync();
+            var settings = await store.LoadAsync(cancellationToken: TestContext.Current.CancellationToken);
             settings.FastScanSeconds = 0;
             settings.UiaMaxNodes = 10;
             settings.IncludeSensitiveUiTextInExport = true;
 
-            await store.SaveAsync(settings);
-            var loaded = await store.LoadAsync();
+            await store.SaveAsync(settings, cancellationToken: TestContext.Current.CancellationToken);
+            var loaded = await store.LoadAsync(cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Equal(0.5, loaded.FastScanSeconds);
             Assert.Equal(100, loaded.UiaMaxNodes);
@@ -40,9 +40,9 @@ public sealed class SettingsStoreTests
         {
             var paths = ApplicationPaths.ForRoot(root);
             paths.EnsureDirectories();
-            await File.WriteAllTextAsync(paths.SettingsFile, "{ invalid json");
+            await File.WriteAllTextAsync(paths.SettingsFile, "{ invalid json", cancellationToken: TestContext.Current.CancellationToken);
 
-            var settings = await new JsonSettingsStore(paths).LoadAsync();
+            var settings = await new JsonSettingsStore(paths).LoadAsync(cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Equal(2, settings.FastScanSeconds);
             Assert.Single(Directory.GetFiles(root, "settings.json.corrupt-*"));
@@ -63,10 +63,10 @@ public sealed class SettingsStoreTests
             paths.EnsureDirectories();
             var diagnostic = Path.Combine(paths.LogsFolder, "diagnostic-20260717.jsonl");
             var unrelated = Path.Combine(paths.LogsFolder, "keep.txt");
-            await File.WriteAllTextAsync(diagnostic, "test");
-            await File.WriteAllTextAsync(unrelated, "keep");
+            await File.WriteAllTextAsync(diagnostic, "test", cancellationToken: TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(unrelated, "keep", cancellationToken: TestContext.Current.CancellationToken);
 
-            var count = await new DiagnosticLogMaintenance(paths).ClearAsync();
+            var count = await new DiagnosticLogMaintenance(paths).ClearAsync(cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Equal(1, count);
             Assert.False(File.Exists(diagnostic));

@@ -34,6 +34,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _isMonitoring;
     private bool _isDetecting;
     private bool _disposed;
+    private string _liveConnectionStatus = UserFacingStatuses.ViberNotRunning;
+    private int _copyNotice;
 
     public MainViewModel(
         MonitoringCoordinator coordinator,
@@ -199,7 +201,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private async Task ExportAsync()
     {
         var path = await _coordinator.ExportCurrentAsync().ConfigureAwait(true);
-        ConnectionStatus = path is null ? "当前没有可导出的记录" : "本场记录已保存";
+        SetLiveConnectionStatus(path is null ? "当前没有可导出的记录" : "本场记录已保存");
         UpdateDerivedStatus();
     }
 
@@ -218,7 +220,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void ApplySnapshot(MonitoringUiSnapshot snapshot)
     {
         ConnectionState = snapshot.ConnectionState;
-        ConnectionStatus = snapshot.ConnectionStatus;
+        SetLiveConnectionStatus(snapshot.ConnectionStatus);
         MonitoringStatus = snapshot.MonitoringStatus;
         _currentCallStartedAt = snapshot.CurrentCallStartTime;
         CurrentCallStartTime = _currentCallStartedAt?
@@ -358,7 +360,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         System.Diagnostics.Debug.WriteLine($"命令执行失败: {exception}");
         ConnectionState = ConnectionState.DetectionTemporarilyFailed;
-        ConnectionStatus = UserFacingStatuses.DetectionTemporarilyFailed;
+        SetLiveConnectionStatus(UserFacingStatuses.DetectionTemporarilyFailed);
         UpdateDerivedStatus();
     }
 
@@ -377,6 +379,46 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     private static string FormatDuration(TimeSpan value) => DurationText.Format(value);
+
+    public void ShowCopied()
+    {
+        var notice = ++_copyNotice;
+        ConnectionStatus = "已复制";
+        _ = RestoreCopiedStatusAsync(notice);
+    }
+
+    private void SetLiveConnectionStatus(string value)
+    {
+        _liveConnectionStatus = value;
+        if (_copyNotice == 0)
+        {
+            ConnectionStatus = value;
+        }
+    }
+
+    private async Task RestoreCopiedStatusAsync(int notice)
+    {
+        await Task.Delay(1500).ConfigureAwait(false);
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            await dispatcher.InvokeAsync(() => FinishCopiedStatus(notice));
+            return;
+        }
+
+        FinishCopiedStatus(notice);
+    }
+
+    private void FinishCopiedStatus(int notice)
+    {
+        if (notice != _copyNotice)
+        {
+            return;
+        }
+
+        _copyNotice = 0;
+        ConnectionStatus = _liveConnectionStatus;
+    }
 
     public void Dispose()
     {

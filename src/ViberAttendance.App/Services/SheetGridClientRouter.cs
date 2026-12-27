@@ -31,6 +31,25 @@ public sealed class SheetGridClientRouter(
         CancellationToken cancellationToken = default) =>
         Client.WriteAsync(spreadsheetUrl, sheetName, cells, colors, cancellationToken);
 
+    public Task WriteLayoutAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        IReadOnlyList<SheetCell> cells,
+        IReadOnlyList<SheetColor> colors,
+        IReadOnlyList<SheetNote> notes,
+        IReadOnlyList<SheetInsert> inserts,
+        CancellationToken cancellationToken = default) =>
+        Client.WriteLayoutAsync(spreadsheetUrl, sheetName, cells, colors, notes, inserts, cancellationToken);
+
+    public Task<IReadOnlyDictionary<int, string>> ReadNotesAsync(
+        string spreadsheetUrl,
+        string sheetName,
+        int column,
+        int startRow,
+        int endRow,
+        CancellationToken cancellationToken = default) =>
+        Client.ReadNotesAsync(spreadsheetUrl, sheetName, column, startRow, endRow, cancellationToken);
+
     private ISheetGridClient Client => settings.SheetSync.WriteMode.ToUpperInvariant() switch
     {
         "SCRIPT" => scriptClient,

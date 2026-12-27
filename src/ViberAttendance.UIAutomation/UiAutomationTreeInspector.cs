@@ -160,8 +160,8 @@ public sealed class UiAutomationTreeInspector(IClock clock) : IUiAutomationTreeI
         }
     }
 
-    private static string FormatRuntimeId(IReadOnlyList<int> runtimeId) =>
-        runtimeId.Count == 0 ? string.Empty : string.Join('.', runtimeId);
+    private static string FormatRuntimeId(int[] runtimeId) =>
+        runtimeId.Length == 0 ? string.Empty : string.Join('.', runtimeId);
 
     private static PixelRect? ToPixelRect(Rect rectangle)
     {

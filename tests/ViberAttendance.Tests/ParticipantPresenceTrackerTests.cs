@@ -93,6 +93,61 @@ public sealed class ParticipantPresenceTrackerTests
         Assert.Single(result.ChangedParticipants);
     }
 
+    [Fact]
+    public void CallEndDoesNotBillTheWaitAfterTheLastSighting()
+    {
+        var tracker = CreateOnlineTracker();
+
+        var result = tracker.StopAtLastConfirmation(Start.AddSeconds(20));
+
+        var participant = Assert.Single(result.Participants);
+        Assert.Equal(MemberPresenceState.Offline, participant.State);
+        Assert.Equal(Start.AddSeconds(7), participant.OfflineAtUtc);
+        Assert.Equal(TimeSpan.FromSeconds(5), participant.CurrentDuration);
+    }
+
+    [Fact]
+    public void HoldDoesNotKeepTheClockRunningOrMarkAnyoneOffline()
+    {
+        var tracker = CreateOnlineTracker();
+
+        tracker.Hold(Start.AddSeconds(10));
+        var held = tracker.Hold(Start.AddMinutes(5));
+
+        var participant = Assert.Single(held.Participants);
+        Assert.Equal(MemberPresenceState.Online, participant.State);
+        Assert.True(participant.IsUnverified);
+        Assert.Equal(Start.AddSeconds(2), participant.LastSeenAtUtc);
+    }
+
+    [Fact]
+    public void PersonStillPresentAfterHoldKeepsTheSameInterval()
+    {
+        var tracker = CreateOnlineTracker();
+        var before = Assert.Single(tracker.Hold(Start.AddSeconds(10)).Participants);
+
+        var after = Assert.Single(tracker.Apply([Observation(Start.AddMinutes(5))], Start.AddMinutes(5)).Participants);
+
+        Assert.Equal(before.IntervalId, after.IntervalId);
+        Assert.Equal(before.OnlineAtUtc, after.OnlineAtUtc);
+        Assert.Equal(MemberPresenceState.Online, after.State);
+        Assert.False(after.IsUnverified);
+    }
+
+    [Fact]
+    public void PersonGoneAfterHoldGetsTheWaitAndIsClosedAtTheLastSighting()
+    {
+        var tracker = CreateOnlineTracker();
+        tracker.Hold(Start.AddSeconds(10));
+
+        var firstRead = Assert.Single(tracker.Apply([], Start.AddMinutes(5)).Participants);
+        var settled = Assert.Single(tracker.Apply([], Start.AddMinutes(5).AddSeconds(5)).Participants);
+
+        Assert.Equal(MemberPresenceState.CandidateOffline, firstRead.State);
+        Assert.Equal(MemberPresenceState.Offline, settled.State);
+        Assert.Equal(Start.AddSeconds(7), settled.OfflineAtUtc);
+    }
+
     private static ParticipantPresenceTracker CreateTracker() =>
         new(CallId, 2, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
 

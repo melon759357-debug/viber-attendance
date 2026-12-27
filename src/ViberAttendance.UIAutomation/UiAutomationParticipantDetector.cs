@@ -22,11 +22,12 @@ public sealed class UiAutomationParticipantDetector(IClock clock, IDiagnosticLog
     ];
 
     private readonly CachedContainerReader<AutomationElement, ParticipantDetectionResult> _containerReader = new();
+    private readonly StaSingleFlight<ParticipantDetectionResult> _reads = new(TimeSpan.FromSeconds(45));
 
     public Task<ParticipantDetectionResult> DetectAsync(
         ViberWindowCandidate window,
         CancellationToken cancellationToken = default) =>
-        StaTaskRunner.RunAsync(() => DetectCore(window, cancellationToken));
+        _reads.RunAsync(() => DetectCore(window, cancellationToken), cancellationToken);
 
     private ParticipantDetectionResult DetectCore(
         ViberWindowCandidate window,
@@ -55,7 +56,7 @@ public sealed class UiAutomationParticipantDetector(IClock clock, IDiagnosticLog
                 .Select(group => group.First())
                 .Select(item => new ParticipantObservation(
                     item.Name,
-                    item.RuntimeId,
+                    null,
                     null,
                     DetectionSource.UiAutomation,
                     0.9,
@@ -383,8 +384,8 @@ public sealed class UiAutomationParticipantDetector(IClock clock, IDiagnosticLog
     private static bool ContainsAny(string value, IEnumerable<string> tokens) =>
         tokens.Any(token => value.Contains(token, StringComparison.OrdinalIgnoreCase));
 
-    private static string FormatRuntimeId(IReadOnlyList<int> runtimeId) =>
-        runtimeId.Count == 0 ? string.Empty : string.Join('.', runtimeId);
+    private static string FormatRuntimeId(int[] runtimeId) =>
+        runtimeId.Length == 0 ? string.Empty : string.Join('.', runtimeId);
 
     private static T Safe<T>(Func<T> action, T fallback)
     {

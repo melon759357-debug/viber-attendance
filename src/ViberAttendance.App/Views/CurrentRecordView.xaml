@@ -141,7 +141,8 @@
                 </StackPanel>
                 <Border Grid.Row="1" Height="1" VerticalAlignment="Top" Background="{DynamicResource DividerBrush}" />
 
-                <DataGrid Grid.Row="1" ItemsSource="{Binding Participants}" AutoGenerateColumns="False" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                <DataGrid Grid.Row="1" ItemsSource="{Binding Participants}" AutoGenerateColumns="False" IsReadOnly="True"
+                          PreviewMouseLeftButtonUp="CopyCell_Click" ScrollViewer.HorizontalScrollBarVisibility="Auto">
                     <DataGrid.Style>
                         <Style TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
                             <Style.Triggers>

@@ -15,9 +15,9 @@ public sealed class UiAutomationTreeExporterTests
             var scan = CreateScan();
             var path = Path.Combine(folder, "tree.json");
 
-            var result = await new UiAutomationTreeExporter().ExportAsync(scan, path, includeSensitiveUiText: false);
-            var json = await File.ReadAllTextAsync(result.JsonPath);
-            var text = await File.ReadAllTextAsync(result.TextPath);
+            var result = await new UiAutomationTreeExporter().ExportAsync(scan, path, includeSensitiveUiText: false, cancellationToken: TestContext.Current.CancellationToken);
+            var json = await File.ReadAllTextAsync(result.JsonPath, cancellationToken: TestContext.Current.CancellationToken);
+            var text = await File.ReadAllTextAsync(result.TextPath, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.DoesNotContain("私人聊天标题", json);
             Assert.DoesNotContain("张三的私密消息", json);
@@ -41,8 +41,8 @@ public sealed class UiAutomationTreeExporterTests
             var result = await new UiAutomationTreeExporter().ExportAsync(
                 CreateScan(),
                 Path.Combine(folder, "sensitive.json"),
-                includeSensitiveUiText: true);
-            var json = await File.ReadAllTextAsync(result.JsonPath);
+                includeSensitiveUiText: true, cancellationToken: TestContext.Current.CancellationToken);
+            var json = await File.ReadAllTextAsync(result.JsonPath, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Contains("私人聊天标题", json);
             Assert.Contains("张三的私密消息", json);
