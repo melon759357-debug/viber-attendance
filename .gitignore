@@ -30,3 +30,7 @@ client_secret*.json
 *.pvk
 *.db-journal
 secrets.json
+
+# Local-only audit reports
+/docs/SECURITY-AUDIT.md
+/docs/ViberAttendance-Audit*.pdf
