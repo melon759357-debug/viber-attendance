@@ -22,6 +22,7 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
 
     private SheetsService? _service;
     private string? _servicePath;
+    private DateTime _keyModified;
 
     public Task<IReadOnlyList<IReadOnlyList<string>>> ReadAsync(
         string spreadsheetUrl,
@@ -37,8 +38,10 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
     {
         var service = CreateService();
         var spreadsheetId = ParseSpreadsheetId(spreadsheetUrl);
-        var title = await ResolveTitleAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
-        var end = SheetColumns.Letter(Math.Max(columnCount, 26) - 1);
+        var target = await GetTargetAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
+        var title = target.Title;
+        var width = Math.Min(columnCount, target.GridProperties?.ColumnCount ?? columnCount);
+        var end = SheetColumns.Letter(Math.Max(width, 1) - 1);
         var response = await service.Spreadsheets.Values
             .Get(spreadsheetId, $"{Quote(title)}!A:{end}")
             .ExecuteAsync(cancellationToken)
@@ -72,14 +75,20 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
 
         var service = CreateService();
         var spreadsheetId = ParseSpreadsheetId(spreadsheetUrl);
-        var title = await ResolveTitleAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
-        int? sheetId = null;
-        if (inserts.Count > 0 || notes.Count > 0 || colors.Count > 0)
+        var target = await GetTargetAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
+        var title = target.Title;
+        var sheetId = target.SheetId;
+        if (notes.Count == 0 && colors.Count == 0 && cells.Count > 0)
         {
-            var metadata = await service.Spreadsheets.Get(spreadsheetId).ExecuteAsync(cancellationToken).ConfigureAwait(false);
-            sheetId = metadata.Sheets
-                .First(sheet => sheet.Properties.Title.Equals(title, StringComparison.Ordinal))
-                .Properties.SheetId;
+            // 实时表按网格实际容量扩展，不移动工作表中已有的行。
+            var growth = RequiredGrowth(target, cells);
+            if (growth.Count > 0)
+            {
+                await service.Spreadsheets.BatchUpdate(
+                    new BatchUpdateSpreadsheetRequest { Requests = growth }, spreadsheetId)
+                    .ExecuteAsync(cancellationToken).ConfigureAwait(false);
+            }
+            inserts = [];
         }
 
         if (inserts.Count > 0)
@@ -111,12 +120,13 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
             }
         }
 
-        if (cells.Count > 0)
+        var batchSize = colors.Count == 0 && notes.Count == 0 ? 1000 : Math.Max(1, cells.Count);
+        foreach (var batch in cells.Chunk(batchSize))
         {
             var body = new BatchUpdateValuesRequest
             {
                 ValueInputOption = "RAW",
-                Data = cells.Select(cell => new ValueRange
+                Data = batch.Select(cell => new ValueRange
                 {
                     Range = SheetColumns.Cell(title, cell.Row, cell.Column),
                     Values = new List<IList<object>> { new List<object> { cell.Value } }
@@ -200,7 +210,7 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
 
         var service = CreateService();
         var spreadsheetId = ParseSpreadsheetId(spreadsheetUrl);
-        var title = await ResolveTitleAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false);
+        var title = (await GetTargetAsync(service, spreadsheetId, sheetName, cancellationToken).ConfigureAwait(false)).Title;
         var letter = SheetColumns.Letter(column);
         var request = service.Spreadsheets.Get(spreadsheetId);
         request.Ranges = $"{Quote(title)}!{letter}{startRow}:{letter}{endRow}";
@@ -230,15 +240,39 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
         return notes;
     }
 
+    internal static List<Request> RequiredGrowth(SheetProperties target, IReadOnlyList<SheetCell> cells)
+    {
+        var requests = new List<Request>();
+        if (cells.Count == 0) return requests;
+        Add("ROWS", cells.Max(cell => cell.Row), target.GridProperties?.RowCount);
+        Add("COLUMNS", cells.Max(cell => cell.Column) + 1, target.GridProperties?.ColumnCount);
+        return requests;
+
+        void Add(string dimension, int required, int? available)
+        {
+            if (available is int size && required > size)
+            {
+                requests.Add(new Request
+                {
+                    AppendDimension = new AppendDimensionRequest
+                    {
+                        SheetId = target.SheetId, Dimension = dimension, Length = required - size
+                    }
+                });
+            }
+        }
+    }
+
     private SheetsService CreateService()
     {
-        var path = settings.SheetSync.ServiceAccountJsonPath;
+        var path = settings.SheetSync.ServiceAccountJsonPath.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            throw new InvalidOperationException("未配置可用的服务账号密钥。");
+            throw new InvalidOperationException("本机找不到服务账号 JSON，请在写入方式中重新浏览选择。");
         }
 
-        if (_service is not null && string.Equals(_servicePath, path, StringComparison.OrdinalIgnoreCase))
+        var modified = File.GetLastWriteTimeUtc(path);
+        if (_service is not null && modified == _keyModified && string.Equals(_servicePath, path, StringComparison.OrdinalIgnoreCase))
         {
             return _service;
         }
@@ -253,24 +287,35 @@ public sealed class GoogleSheetGridClient(AppSettings settings) : ISheetGridClie
         });
         var previous = _service;
         _service = replacement;
+        _keyModified = modified;
         _servicePath = path;
         previous?.Dispose();
         return _service;
     }
 
-    private static async Task<string> ResolveTitleAsync(
-        SheetsService service,
-        string spreadsheetId,
-        string sheetName,
-        CancellationToken cancellationToken)
+    private static async Task<SheetProperties> GetTargetAsync(
+        SheetsService service, string spreadsheetId, string sheetName, CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(sheetName))
+        var request = service.Spreadsheets.Get(spreadsheetId);
+        request.Fields = "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))";
+        var metadata = await request.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+        return SelectTarget(metadata.Sheets, sheetName);
+    }
+
+    internal static SheetProperties SelectTarget(IList<Sheet>? sheets, string sheetName)
+    {
+        if (sheets is null || sheets.Count == 0)
         {
-            return sheetName;
+            throw new InvalidOperationException("没有可用工作表，请检查表格链接和服务账号权限。");
         }
 
-        var metadata = await service.Spreadsheets.Get(spreadsheetId).ExecuteAsync(cancellationToken).ConfigureAwait(false);
-        return metadata.Sheets.First().Properties.Title;
+        if (string.IsNullOrWhiteSpace(sheetName)) return sheets[0].Properties;
+        var exact = sheets.FirstOrDefault(item => item.Properties.Title == sheetName);
+        if (exact is not null) return exact.Properties;
+        var matches = sheets.Where(item => string.Equals(item.Properties.Title.Trim(), sheetName.Trim(),
+            StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].Properties
+            : throw new InvalidOperationException("工作表名称不匹配。请填底部标签名，不是文件名；留空使用第一张表。");
     }
 
     private static string ParseSpreadsheetId(string url)

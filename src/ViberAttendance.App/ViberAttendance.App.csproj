@@ -7,13 +7,14 @@
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\ViberAttendance.ico</ApplicationIcon>
-    <Version>1.1.24</Version>
+    <Version>1.1.25</Version>
     <Product>Viber在线记录</Product>
     <AssemblyTitle>Viber在线记录</AssemblyTitle>
     <AssemblyName>Viber在线记录</AssemblyName>
     <RootNamespace>ViberAttendance.App</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ViberWindowTests" />
     <Resource Include="Assets\ViberAttendance.ico" />
     <Resource Include="Assets\ViberAttendance.png" />
   </ItemGroup>

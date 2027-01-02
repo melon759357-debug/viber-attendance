@@ -35,6 +35,9 @@ public sealed class SheetSyncSettings : INotifyPropertyChanged
     public List<CustomNumber> CustomNumbers { get; set; } = [];
     public int StartRow { get; set; } = 2;
     public int EndRow { get; set; } = 12;
+    public List<TimeContribution> TimeContributions { get; set; } = [];
+    public List<TimeContribution> LastReplacedContributions { get; set; } = [];
+    public string LastExportTarget { get; set; } = string.Empty;
     public List<int> LastTimeExportRows { get; set; } = [];
     public List<string> RegisteredTimeCallIds { get; set; } = [];
     public List<string> LastTimeExportCallIds { get; set; } = [];
@@ -65,6 +68,8 @@ public sealed class SheetSyncSettings : INotifyPropertyChanged
         TimeCodeColumn = NormalizeColumn(TimeCodeColumn, "C");
         NoteColumn = NormalizeColumn(NoteColumn, "C");
         CustomNumbers = CustomNumberDirectory.Normalize(CustomNumbers);
+        TimeContributions ??= [];
+        LastReplacedContributions ??= [];
         LastTimeExportRows ??= [];
         LastTimeExportRows = LastTimeExportRows.Where(row => row > 0).Distinct().ToList();
         RegisteredTimeCallIds = DistinctCallIds(RegisteredTimeCallIds);

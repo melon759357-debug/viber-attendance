@@ -387,6 +387,8 @@ file sealed class SheetRowPool
     }
 }
 
+public sealed record TimeContribution(string Target, Guid CallId, string PersonKey, long Ticks, string Note);
+
 public static class TimeSheetPlanner
 {
     public static TimeSheetPlan Plan(
@@ -394,7 +396,9 @@ public static class TimeSheetPlanner
         SheetSyncSettings settings,
         IReadOnlyList<TimeSheetPerson> source,
         IReadOnlyDictionary<int, string>? existingNotes = null,
-        bool replaceExistingNotes = true)
+        bool replaceExistingNotes = true,
+        IReadOnlyList<TimeContribution>? previousCalls = null,
+        IReadOnlyDictionary<string, long>? retainedTicks = null)
     {
         var people = Collapse(source);
         var sharedNames = CustomNumberDirectory.SharedNameKeys(people.Select(person => person.Name));
@@ -510,6 +514,36 @@ public static class TimeSheetPlanner
             var existingText = isNew ? string.Empty : Cell(rows, row - 1, timeColumn);
             var added = (int)Math.Floor(Math.Max(0, person.TotalDuration.TotalMinutes));
             var already = isNew ? 0 : LeadingMinutes(existingText);
+            var previous = !isNew && existingNotes is not null && existingNotes.TryGetValue(row, out var note)
+                ? note
+                : string.Empty;
+            if (!isNew && previousCalls is not null)
+            {
+                var personKey = CustomNumberDirectory.MergeToken(person.Name, person.StableUiIdentity);
+                var prior = previousCalls.Where(item => item.PersonKey == personKey).ToList();
+                // 保留未选场次不足一分钟的余数，避免分批、全选交替登记时出现舍入差异。
+                var carry = !string.IsNullOrWhiteSpace(existingText) && retainedTicks is not null && retainedTicks.TryGetValue(personKey, out var ticks)
+                    ? ticks % TimeSpan.TicksPerMinute : 0;
+                added = (int)((person.TotalDuration.Ticks + carry) / TimeSpan.TicksPerMinute);
+                var subtract = (prior.Sum(item => item.Ticks) + carry) / TimeSpan.TicksPerMinute;
+                already = (int)Math.Max(0, already - subtract);
+                foreach (var item in prior)
+                {
+                    if (item.Note.Length == 0) continue;
+                    foreach (var segment in item.Note.Split('；', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var index = previous.LastIndexOf(segment, StringComparison.Ordinal);
+                        if (index < 0) continue;
+                        var end = index + segment.Length;
+                        if (index > 0 && previous[index - 1] is not ('；' or '\n')) continue;
+                        if (end < previous.Length && previous[end] is not ('；' or '\n' or '\r')) continue;
+                        if (end < previous.Length) end += previous[end] == '\r' && end + 1 < previous.Length && previous[end + 1] == '\n' ? 2 : 1;
+                        else if (index > 0) index--;
+                        previous = previous.Remove(index, end - index);
+                    }
+                }
+            }
+
             var total = TimeSpan.FromMinutes(already + added);
             var shown = person with
             {
@@ -520,9 +554,6 @@ public static class TimeSheetPlanner
             colors.Add(new SheetColor(row, timeColumn, scheme.Resolve(total).Color));
             if (isNew || replaceExistingNotes)
             {
-                var previous = !isNew && existingNotes is not null && existingNotes.TryGetValue(row, out var note)
-                    ? note
-                    : string.Empty;
                 var combined = string.IsNullOrWhiteSpace(previous)
                     ? person.Note
                     : string.IsNullOrWhiteSpace(person.Note) ? previous : previous + "\n" + person.Note;
@@ -637,7 +668,7 @@ public static class TimeSheetPlanner
         }
     }
 
-    private static int LeadingMinutes(string text)
+    public static int LeadingMinutes(string text)
     {
         var marker = text.IndexOf("分钟", StringComparison.Ordinal);
         if (marker <= 0)

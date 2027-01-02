@@ -159,7 +159,7 @@ public sealed class SheetAttendanceSync(
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             return $"已写入实时表格：{callCount} 场，{people.Count} 人。";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -208,7 +208,7 @@ public sealed class SheetAttendanceSync(
                 $"明细行={detailCount}。",
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -241,39 +241,41 @@ public sealed class SheetAttendanceSync(
         CancellationToken cancellationToken)
     {
         var sheet = settings.SheetSync;
-        var grid = await ReadGridAsync(sheet.DetailSpreadsheetUrl, sheet.DetailSheetName, cancellationToken)
-            .ConfigureAwait(false);
         var columns = DetailSheetColumns.From(sheet);
         var codes = CustomNumberDirectory.Index(sheet.CustomNumbers);
-        var plan = DetailSheetPlanner.Plan(grid, people, columns, codes);
-        await sheetClient.WriteLayoutAsync(
-            sheet.DetailSpreadsheetUrl,
-            sheet.DetailSheetName,
-            plan.Cells,
-            [],
-            [],
-            plan.Inserts,
-            cancellationToken).ConfigureAwait(false);
+        var url = sheet.DetailSpreadsheetUrl;
+        var tab = sheet.DetailSheetName;
+        var width = new[] { columns.Name, columns.Online, columns.Offline, columns.Status,
+            columns.Duration, columns.Code ?? 0 }.Max() + 1;
+        var grid = await sheetClient.ReadAsync(url, tab, width, cancellationToken).ConfigureAwait(false);
 
-        var verify = await ReadGridAsync(sheet.DetailSpreadsheetUrl, sheet.DetailSheetName, cancellationToken)
-            .ConfigureAwait(false);
-        var missing = AttendanceSheetRows.CollapseByName(people)
-            .Where(person => !ContainsName(verify, person.Name, columns.Name))
-            .ToArray();
-        if (missing.Length == 0)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            return;
+            var plan = DetailSheetPlanner.Plan(grid, people, columns, codes);
+            var changes = plan.Cells.Where(cell =>
+                cell.Row > grid.Count || cell.Column >= grid[cell.Row - 1].Count
+                    ? cell.Value.Length != 0
+                    : grid[cell.Row - 1][cell.Column] != cell.Value).ToList();
+            if (changes.Count == 0)
+            {
+                return;
+            }
+
+            await sheetClient.WriteLayoutAsync(url, tab, changes, [], [], plan.Inserts, cancellationToken)
+                .ConfigureAwait(false);
+            grid = await sheetClient.ReadAsync(url, tab, width, cancellationToken).ConfigureAwait(false);
+            if (plan.Cells.Where(cell => cell.Column == columns.Name).All(cell =>
+                cell.Row <= grid.Count && cell.Column < grid[cell.Row - 1].Count &&
+                grid[cell.Row - 1][cell.Column].Trim() == cell.Value.Trim()) &&
+                changes.Where(cell => cell.Column == columns.Duration).All(cell =>
+                    cell.Row <= grid.Count && cell.Column < grid[cell.Row - 1].Count &&
+                    grid[cell.Row - 1][cell.Column].Trim() == cell.Value.Trim()))
+            {
+                return;
+            }
         }
 
-        var retry = DetailSheetPlanner.Plan(verify, missing, columns, codes);
-        await sheetClient.WriteLayoutAsync(
-            sheet.DetailSpreadsheetUrl,
-            sheet.DetailSheetName,
-            retry.Cells,
-            [],
-            [],
-            retry.Inserts,
-            cancellationToken).ConfigureAwait(false);
+        throw new InvalidOperationException("实时表写入后未能核对姓名或时长，请检查工作表名称及受保护的单元格。");
     }
 
     public Task<string> RegisterTimeAsync(CancellationToken cancellationToken = default) =>
@@ -307,18 +309,11 @@ public sealed class SheetAttendanceSync(
             ids.Add(id);
         }
 
-        var fresh = TimeExportLedger.Unseen(ids, sheet.RegisteredTimeCallIds);
-        var skipped = ids.Count - fresh.Count;
-        if (fresh.Count == 0)
-        {
-            return "这些记录已经登记过。";
-        }
-
         await EnterAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var intervals = new List<AttendanceIntervalRecord>();
-            foreach (var id in fresh)
+            foreach (var id in ids)
             {
                 intervals.AddRange(await attendanceRepository.GetCallIntervalsAsync(id, cancellationToken).ConfigureAwait(false));
             }
@@ -328,18 +323,13 @@ public sealed class SheetAttendanceSync(
                 return "这些记录里还没有可以登记的人。";
             }
 
-            var (written, linkCannotNote, notesUnread) = await WriteTimeAsync(intervals, fresh, cancellationToken).ConfigureAwait(false);
+            var (written, linkCannotNote, notesUnread) = await WriteTimeAsync(intervals, cancellationToken).ConfigureAwait(false);
             await logger.WriteAsync(
                 DiagnosticLogLevel.Information,
                 "sheet.time.registered",
-                $"时间行={written}，记录={fresh.Count}，跳过={skipped}。",
+                $"时间行={written}，记录={ids.Count}。",
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             var message = $"已登记 {written} 人。上下线时间写在时间列的备注里。";
-            if (skipped > 0)
-            {
-                message += $"已跳过 {skipped} 场已经登记过的记录。";
-            }
-
             if (linkCannotNote)
             {
                 message += "链接方式不能插入备注。";
@@ -353,7 +343,7 @@ public sealed class SheetAttendanceSync(
             await settingsStore.SaveAsync(settings, cancellationToken).ConfigureAwait(false);
             return message;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -394,6 +384,11 @@ public sealed class SheetAttendanceSync(
                 return "没有可清空的最终表格数据。";
             }
 
+            if (sheet.LastExportTarget.Length > 0 && sheet.LastExportTarget != ExportTarget(sheet))
+            {
+                return "当前工作表或列已更改，请切回上次登记的位置再清空。";
+            }
+
             var cells = sheet.LastTimeExportCells
                 .Where(item => !item.IsNote)
                 .Select(item => new SheetCell(item.Row, item.Column, item.Value))
@@ -411,6 +406,11 @@ public sealed class SheetAttendanceSync(
                 [],
                 cancellationToken).ConfigureAwait(false);
             var forget = sheet.LastTimeExportCallIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            sheet.TimeContributions = sheet.TimeContributions
+                .Where(item => item.Target != sheet.LastExportTarget || !forget.Contains(item.CallId.ToString("D")))
+                .Concat(sheet.LastReplacedContributions).ToList();
+            sheet.LastReplacedContributions = [];
+            sheet.LastExportTarget = string.Empty;
             sheet.RegisteredTimeCallIds = sheet.RegisteredTimeCallIds
                 .Where(id => !forget.Contains(id))
                 .ToList();
@@ -420,7 +420,7 @@ public sealed class SheetAttendanceSync(
             await settingsStore.SaveAsync(settings, cancellationToken).ConfigureAwait(false);
             return $"已恢复 {cells.Count} 个登记前的格子。";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -494,7 +494,7 @@ public sealed class SheetAttendanceSync(
                 .ConfigureAwait(false);
             return live + "最终表格里已有的人已补上号码，时间格子没有改。";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -515,7 +515,6 @@ public sealed class SheetAttendanceSync(
 
     private async Task<(int Written, bool LinkCannotNote, bool NotesUnread)> WriteTimeAsync(
         IReadOnlyList<AttendanceIntervalRecord> intervals,
-        IReadOnlyList<Guid> callIds,
         CancellationToken cancellationToken)
     {
         var people = AttendanceSheetRows.BuildTime(intervals);
@@ -542,7 +541,59 @@ public sealed class SheetAttendanceSync(
             }
         }
 
-        var plan = TimeSheetPlanner.Plan(grid, sheet, people, existingNotes, replaceNotes);
+        var target = ExportTarget(sheet);
+        var callIds = intervals.Select(item => item.CallId).Distinct().ToHashSet();
+        var current = intervals.GroupBy(item => item.CallId)
+            .SelectMany(group => AttendanceSheetRows.BuildTime(group.ToList()).Select(person =>
+                new TimeContribution(target, group.Key,
+                    CustomNumberDirectory.MergeToken(person.Name, person.StableUiIdentity),
+                    person.TotalDuration.Ticks, person.Note))).ToList();
+        var prior = sheet.TimeContributions
+            .Where(item => item.Target == target && callIds.Contains(item.CallId)).ToList();
+        var legacy = sheet.RegisteredTimeCallIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var tracked = sheet.TimeContributions.Select(item => item.CallId).ToHashSet();
+        var nameColumn = SheetColumns.ParseRequired(sheet.NameColumn);
+        var names = people.ToLookup(person => CustomNumberDirectory.MergeToken(person.Name, person.StableUiIdentity));
+        // 旧版本没有逐场明细，必须同时核对姓名与该行的上下线备注。
+        foreach (var item in current)
+        {
+            if (!legacy.Contains(item.CallId.ToString("D")) || tracked.Contains(item.CallId)) continue;
+            var key = CustomNumberDirectory.Key(names[item.PersonKey].First().Name);
+            foreach (var (row, note) in existingNotes)
+            {
+                if (row < sheet.StartRow || row > grid.Count || grid[row - 1].Count <= nameColumn ||
+                    !string.Equals(CustomNumberDirectory.Key(grid[row - 1][nameColumn]), key, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (note.Contains(item.Note, StringComparison.Ordinal))
+                {
+                    prior.Add(item);
+                    break;
+                }
+
+                // 旧版在通话中登记时，备注还没有下线时间。用当时保存的基线还原该场的分钟数。
+                if (sheet.LastTimeExportCallIds.Count != 1 ||
+                    !sheet.LastTimeExportCallIds.Contains(item.CallId.ToString("D"), StringComparer.OrdinalIgnoreCase) ||
+                    grid[row - 1].Count <= timeColumn) continue;
+                var baseline = sheet.LastTimeExportCells.FirstOrDefault(cell =>
+                    !cell.IsNote && cell.Column == timeColumn && cell.Row == row);
+                var oldNote = note.Split('\n').LastOrDefault();
+                if (baseline is null || string.IsNullOrEmpty(oldNote) ||
+                    !oldNote.EndsWith("未下线", StringComparison.Ordinal) ||
+                    !item.Note.StartsWith(oldNote[..^3], StringComparison.Ordinal)) continue;
+                var delta = TimeSheetPlanner.LeadingMinutes(grid[row - 1][timeColumn]) -
+                    TimeSheetPlanner.LeadingMinutes(baseline.Value);
+                prior.Add(item with { Ticks = TimeSpan.FromMinutes(Math.Max(0, delta)).Ticks, Note = oldNote });
+                break;
+            }
+        }
+
+        var retained = sheet.TimeContributions.Where(item => item.Target == target && !callIds.Contains(item.CallId))
+            .GroupBy(item => item.PersonKey, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.Ticks), StringComparer.Ordinal);
+        var plan = TimeSheetPlanner.Plan(grid, sheet, people, existingNotes, replaceNotes, prior, retained);
         if (plan.Inserts.Any(item => item.BeforeRow <= grid.Count) &&
             sheet.WriteMode.Equals("Link", StringComparison.OrdinalIgnoreCase))
         {
@@ -557,6 +608,11 @@ public sealed class SheetAttendanceSync(
             plan.Notes,
             plan.Inserts,
             cancellationToken).ConfigureAwait(false);
+        sheet.LastReplacedContributions = prior;
+        sheet.LastExportTarget = target;
+        sheet.TimeContributions = sheet.TimeContributions
+            .Where(item => item.Target != target || !callIds.Contains(item.CallId))
+            .Concat(current).ToList();
         sheet.LastTimeExportRows = plan.WrittenRows.Distinct().Order().ToList();
         sheet.LastTimeExportCells = TimeExportLedger.Capture(grid, existingNotes, plan);
         sheet.LastTimeExportCallIds = callIds.Select(id => id.ToString("D")).ToList();
@@ -573,6 +629,14 @@ public sealed class SheetAttendanceSync(
         var linkCannotNote = plan.Notes.Count > 0 &&
             sheet.WriteMode.Equals("Link", StringComparison.OrdinalIgnoreCase);
         return (written, linkCannotNote, !replaceNotes);
+    }
+
+    private static string ExportTarget(SheetSyncSettings sheet)
+    {
+        var id = LinkSheetProtocol.TryParseSpreadsheetId(sheet.TimeSpreadsheetUrl, out var parsed)
+            ? parsed : sheet.TimeSpreadsheetUrl.Trim();
+        return string.Join('|', id, sheet.TimeSheetName.Trim().ToUpperInvariant(),
+            sheet.NameColumn.ToUpperInvariant(), sheet.TimeColumn.ToUpperInvariant());
     }
 
     private async Task WatchLoopAsync(CancellationToken cancellationToken)
@@ -605,8 +669,35 @@ public sealed class SheetAttendanceSync(
         }
     }
 
-    private static string UserFailure(Exception exception)
+    internal static string UserFailure(Exception exception)
     {
+        if (exception is Google.GoogleApiException google)
+        {
+            var reason = google.Error?.Errors?.FirstOrDefault()?.Reason;
+            return (int)google.HttpStatusCode switch
+            {
+                403 when reason == "accessNotConfigured" => "请在服务账号对应的项目中启用 Google Sheets API。",
+                403 when reason is "rateLimitExceeded" or "userRateLimitExceeded" => "请求过于频繁，请稍后重试或调大写入间隔。",
+                403 => "Google 拒绝访问，请将这份表格共享给服务账号并授予编辑权限，检查工作表和列保护。",
+                404 => "找不到表格，请检查表格链接和服务账号的共享权限。",
+                401 => "Google 身份验证失败，请重新选择有效的服务账号 JSON。",
+                400 when google.Message.Contains("protected", StringComparison.OrdinalIgnoreCase) => "目标区域受保护，请允许服务账号编辑指定列。",
+                400 => "Google 拒绝了表格范围，请检查底部工作表标签、列名和行列数量。",
+                429 => "Google 写入额度暂时用尽，请稍后重试或调大写入间隔。",
+                _ => $"Google 表格请求失败（HTTP {(int)google.HttpStatusCode}），请稍后重试。"
+            };
+        }
+
+        if (exception is Google.Apis.Auth.OAuth2.Responses.TokenResponseException)
+        {
+            return "服务账号认证失败，请检查电脑时间和 JSON 密钥是否有效。";
+        }
+
+        if (exception is System.Net.Http.HttpRequestException or TimeoutException or TaskCanceledException)
+        {
+            return "连接 Google 超时或网络不可用，请检查本机网络和代理后重试。";
+        }
+
         var message = exception.Message;
         return exception is InvalidOperationException &&
                message.Length <= 80 &&
@@ -628,14 +719,6 @@ public sealed class SheetAttendanceSync(
             sheetName,
             SheetColumns.ReadColumnCount(settings.SheetSync),
             cancellationToken);
-
-    private static bool ContainsName(IReadOnlyList<IReadOnlyList<string>> rows, string name, int column)
-    {
-        var key = CustomNumberDirectory.Key(name);
-        return key.Length > 0 && rows.Any(row =>
-            column < row.Count &&
-            string.Equals(CustomNumberDirectory.Key(row[column]), key, StringComparison.OrdinalIgnoreCase));
-    }
 
     private static HashSet<string> NamesInRange(IReadOnlyList<IReadOnlyList<string>> rows, SheetSyncSettings sheet)
     {

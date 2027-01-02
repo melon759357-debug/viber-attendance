@@ -493,7 +493,7 @@ public sealed class MonitoringConnectionStateTests
             Task.FromResult(result);
     }
 
-    private sealed class FakeAttendanceRepository : IAttendanceRepository
+    internal sealed class FakeAttendanceRepository : IAttendanceRepository
     {
         public Task<Guid> StartCallAsync(DateTimeOffset startedAtUtc, string title, string viberWindowIdentity, CancellationToken cancellationToken = default) =>
             Task.FromResult(Guid.NewGuid());
@@ -522,11 +522,14 @@ public sealed class MonitoringConnectionStateTests
         public Task<int> CloseInterruptedCallsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(0);
 
+        public List<AttendanceIntervalRecord> Sessions { get; } = [];
+
         public Task<IReadOnlyList<CallHistoryRecord>> GetCallsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<CallHistoryRecord>>([]);
+            Task.FromResult<IReadOnlyList<CallHistoryRecord>>(Sessions.Select(s =>
+                new CallHistoryRecord(s.CallId, s.FirstSeenAtUtc, s.OfflineAtUtc, 1, s.Duration, s.Status)).ToList());
 
         public Task<IReadOnlyList<AttendanceIntervalRecord>> GetCallIntervalsAsync(Guid callId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<AttendanceIntervalRecord>>([]);
+            Task.FromResult<IReadOnlyList<AttendanceIntervalRecord>>(Sessions.Where(s => s.CallId == callId).ToList());
 
         public Task DeleteCallAsync(Guid callId, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
@@ -544,7 +547,7 @@ public sealed class MonitoringConnectionStateTests
         public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class FakeClock : IClock
+    internal sealed class FakeClock : IClock
     {
         public DateTimeOffset UtcNow { get; set; } = DateTimeOffset.UtcNow;
         public long GetMonotonicTimestamp() => UtcNow.UtcTicks;
@@ -552,7 +555,7 @@ public sealed class MonitoringConnectionStateTests
             TimeSpan.FromTicks(endTimestamp - startTimestamp);
     }
 
-    private sealed class FakeLogger : IDiagnosticLogger
+    internal sealed class FakeLogger : IDiagnosticLogger
     {
         public Task WriteAsync(
             DiagnosticLogLevel level,

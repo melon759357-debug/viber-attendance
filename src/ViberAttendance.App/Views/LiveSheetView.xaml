@@ -53,7 +53,7 @@
                         </WrapPanel>
                         <CheckBox Margin="0,4,0,8" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding Settings.SheetSync.DetailCodeEnabled}" Content="导出自定义号码" />
                         <TextBlock Margin="0,8,0,0" Style="{StaticResource CaptionTextStyle}" Text="号码在左侧栏添加。勾选后，写入时按名字自动填上对应号码，空格不影响对照。不勾选就不会写号码列。号码列不要和上面的列用同一个字母。" />
-                        <TextBlock Margin="0,8,0,0" Style="{StaticResource CaptionTextStyle}" Text="留空就用第一张工作表。列填字母，例如 A、B。同名的人更新原来那一行，时长写成多少分钟。" />
+                        <TextBlock Margin="0,8,0,0" Style="{StaticResource CaptionTextStyle}" Text="填写表格底部的标签名，留空就用第一张工作表。用密钥时，每份表格都要单独共享给服务账号并授予编辑权限。列填字母，例如 A、B。同名的人更新原来那一行，时长写成多少分钟。" />
                     </StackPanel>
                 </Border>
 
